@@ -38,25 +38,39 @@ export const ludoAbi = [
   { type: 'error', name: 'GameNotJoinable', inputs: [] },
   { type: 'error', name: 'NotPlayersTurn', inputs: [] },
   { type: 'error', name: 'NotPlayersTurnMove', inputs: [] },
+
   { type: 'error', name: 'DiceNotRolled', inputs: [] },
+  { type: 'error', name: 'DiceAlreadyRolled', inputs: [] },
   { type: 'error', name: 'InvalidDiceValue', inputs: [] },
   { type: 'error', name: 'NoLegalMoves', inputs: [] },
-  { type: 'error', name: 'LandingOnOwnStackNotSafe', inputs: [] },
   { type: 'error', name: 'SpawnRequiresSix', inputs: [] },
   { type: 'error', name: 'HomeOvershoot', inputs: [] },
+  { type: 'error', name: 'InvalidMove', inputs: [] },
+  { type: 'error', name: 'MoveBlocked', inputs: [] },
+
   { type: 'error', name: 'PieceIndexOutOfRange', inputs: [] },
   { type: 'error', name: 'PieceAlreadyFinished', inputs: [] },
+
   { type: 'error', name: 'DeadlineNotReached', inputs: [] },
+  { type: 'error', name: 'TurnExpired', inputs: [] },
   { type: 'error', name: 'GameNotPlaying', inputs: [] },
   { type: 'error', name: 'AlreadyFinished', inputs: [] },
+
   { type: 'error', name: 'PlayerNotInGame', inputs: [] },
   { type: 'error', name: 'PlayerInactive', inputs: [] },
-  { type: 'error', name: 'NothingToForcePass', inputs: [] },
-  { type: 'error', name: 'CannotResignInFinishedGame', inputs: [] },
   { type: 'error', name: 'AlreadyInGame', inputs: [] },
+
   { type: 'error', name: 'BetAmountZero', inputs: [] },
   { type: 'error', name: 'BetAmountMismatch', inputs: [] },
-  { type: 'error', name: 'PayoutFailed', inputs: [] },
+
+  { type: 'error', name: 'NothingToWithdraw', inputs: [] },
+  { type: 'error', name: 'WithdrawFailed', inputs: [] },
+  { type: 'error', name: 'NotGameCreator', inputs: [] },
+  { type: 'error', name: 'GameNotCancellable', inputs: [] },
+
+  { type: 'error', name: 'NothingToForcePass', inputs: [] },
+  { type: 'error', name: 'CannotResignInFinishedGame', inputs: [] },
+
   { type: 'error', name: 'Reentrancy', inputs: [] },
   {
     inputs: [
@@ -92,6 +106,34 @@ export const ludoAbi = [
     name: 'resign',
     outputs: [],
     stateMutability: 'nonpayable',
+    type: 'function',
+  },
+  {
+    inputs: [{ internalType: 'uint256', name: 'gameId', type: 'uint256' }],
+    name: 'cancelGame',
+    outputs: [],
+    stateMutability: 'nonpayable',
+    type: 'function',
+  },
+  {
+    inputs: [],
+    name: 'withdraw',
+    outputs: [],
+    stateMutability: 'nonpayable',
+    type: 'function',
+  },
+  {
+    inputs: [{ internalType: 'address', name: '', type: 'address' }],
+    name: 'pendingWithdrawals',
+    outputs: [{ internalType: 'uint256', name: '', type: 'uint256' }],
+    stateMutability: 'view',
+    type: 'function',
+  },
+  {
+    inputs: [{ internalType: 'uint256', name: '', type: 'uint256' }],
+    name: 'gameWinner',
+    outputs: [{ internalType: 'address', name: '', type: 'address' }],
+    stateMutability: 'view',
     type: 'function',
   },
   {
@@ -388,6 +430,24 @@ export const ludoAbi = [
       { indexed: false, internalType: 'uint8', name: 'activePlayerCount', type: 'uint8' },
     ],
     name: 'LobbyUpdated',
+    type: 'event',
+  },
+  {
+    anonymous: false,
+    inputs: [
+      { indexed: true, internalType: 'address', name: 'to', type: 'address' },
+      { indexed: false, internalType: 'uint256', name: 'amount', type: 'uint256' },
+    ],
+    name: 'Withdrawn',
+    type: 'event',
+  },
+  {
+    anonymous: false,
+    inputs: [
+      { indexed: true, internalType: 'uint256', name: 'gameId', type: 'uint256' },
+      { indexed: true, internalType: 'address', name: 'by', type: 'address' },
+    ],
+    name: 'GameCancelled',
     type: 'event',
   },
 ] as const;

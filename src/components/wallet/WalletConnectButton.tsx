@@ -1,22 +1,21 @@
 import { useMemo } from 'react';
-import {
-  useAccount,
-  useBalance,
-  useConnect,
-  useDisconnect,
-  useSwitchChain,
-} from 'wagmi';
+import { usePrivy, useWallets } from '@privy-io/react-auth';
+import { useAccount, useBalance, useSwitchChain } from 'wagmi';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { ChevronDown, Loader2, Plug, Wallet } from 'lucide-react';
-import { TARGET_CHAIN_ID } from '@/configs';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ChevronDown, Copy, Loader2, LogOut, Plug, Wallet } from 'lucide-react';
+import WalletSendDialog from '@/components/wallet/WalletSendDialog';
+import { TARGET_CHAIN, TARGET_CHAIN_ID } from '@/configs';
 import { cn } from '@/lib/utils';
+import { useToast } from '@/hooks/use-toast';
 
 const WalletConnectButton = () => {
-  const { address, chainId, status: accountStatus } = useAccount();
-  const { connectors, connectAsync, isLoading: isConnecting, pendingConnector } = useConnect();
-  const { disconnect } = useDisconnect();
+  const { login, logout, ready, authenticated } = usePrivy();
+  const { wallets } = useWallets();
+  const { toast } = useToast();
+  const { address, chainId } = useAccount();
   const { switchChain, isPending: isSwitching, chains } = useSwitchChain();
+
   const { data: balanceData } = useBalance({
     address,
     chainId: TARGET_CHAIN_ID,
@@ -25,135 +24,141 @@ const WalletConnectButton = () => {
   });
 
   const isWrongNetwork = Boolean(address && chainId && chainId !== TARGET_CHAIN_ID);
+
   const targetChainName = useMemo(() => {
     const chain = chains.find((c) => c.id === TARGET_CHAIN_ID);
-    return chain?.name ?? 'Target Chain';
+    return chain?.name ?? TARGET_CHAIN.name ?? 'Sepolia';
   }, [chains]);
 
-  const availableConnectors = useMemo(() => {
-    const seen = new Set<string>();
-    return connectors.filter((connector) => {
-      if (seen.has(connector.id)) return false;
-      seen.add(connector.id);
-      return true;
-    });
-  }, [connectors]);
-
-  const readyConnectors = useMemo(
-    () => availableConnectors.filter((connector) => connector.ready),
-    [availableConnectors],
-  );
-
-  const primaryConnector = useMemo(() => {
-    const priority = ['metaMask', 'injected', 'walletConnect'];
-    for (const id of priority) {
-      const candidate = readyConnectors.find((connector) => connector.id === id);
-      if (candidate) return candidate;
-    }
-    return readyConnectors[0] ?? availableConnectors.find((connector) => connector.id === 'walletConnect') ?? availableConnectors[0];
-  }, [availableConnectors, readyConnectors]);
-
-  const handleConnect = (connector: typeof availableConnectors[number] | undefined) => {
-    if (!connector) return;
-    connectAsync({ connector, chainId: TARGET_CHAIN_ID }).catch((error) => {
-      console.error('[wallet] Failed to connect', error);
-    });
-  };
-
-  if (!address) {
-    const connectorsPresent = availableConnectors.length > 0;
-    const targetConnector = primaryConnector ?? availableConnectors[0];
-    const primaryPending = targetConnector && pendingConnector?.uid === targetConnector.uid && isConnecting;
-
+  if (!ready) {
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          onClick={() => handleConnect(targetConnector)}
-          className="flex items-center gap-2"
-          disabled={!connectorsPresent || isConnecting}
-        >
-          {primaryPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plug className="h-4 w-4" />}
-          Connect Wallet
-        </Button>
-        {availableConnectors.length > 1 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon" className="h-10 w-10" disabled={isConnecting && !primaryPending}>
-                <ChevronDown className="h-4 w-4" />
-                <span className="sr-only">More wallets</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {availableConnectors.map((connector) => {
-                const isPending = pendingConnector?.uid === connector.uid && isConnecting;
-                return (
-                  <DropdownMenuItem
-                    key={connector.uid}
-                    disabled={!connector.ready}
-                    onSelect={(event) => {
-                      event.preventDefault();
-                      handleConnect(connector);
-                    }}
-                    className="flex items-center justify-between gap-3"
-                  >
-                    <span>{connector.name}</span>
-                    {isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-        {!connectorsPresent && (
-          <p className="text-xs text-muted-foreground">
-            Install a Web3 wallet or use WalletConnect on mobile to continue.
-          </p>
-        )}
-        <p className="text-[11px] text-muted-foreground">
-          {accountStatus === 'connecting'
-            ? 'Waiting for wallet confirmation…'
-            : 'MetaMask, Coinbase, Rainbow, Trust, and WalletConnect v2 compatible wallets are supported on desktop & mobile.'}
-        </p>
-      </div>
+      <Button disabled className="flex items-center gap-2">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Loading…
+      </Button>
+    );
+  }
+
+  if (!authenticated || !address) {
+    return (
+      <Button onClick={() => login()} className="flex items-center gap-2">
+        <Plug className="h-4 w-4" />
+        Connect Wallet
+      </Button>
     );
   }
 
   const shortAddress = `${address.slice(0, 6)}...${address.slice(-4)}`;
   const balanceFormatted = balanceData ? `${Number(balanceData.formatted).toFixed(4)} ${balanceData.symbol}` : '–';
 
+  type WalletLike = { connectorType?: string; address?: string };
+
+  const embeddedWalletAddress = (wallets as unknown as WalletLike[])
+    ?.find((w) => w?.connectorType === 'embedded')
+    ?.address;
+
+  const isEmbeddedActive = Boolean(
+    embeddedWalletAddress && embeddedWalletAddress.toLowerCase() === address.toLowerCase(),
+  );
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      toast({
+        title: 'Copied',
+        description: 'Wallet address copied to clipboard.',
+      });
+    } catch {
+      toast({
+        title: 'Copy failed',
+        description: 'Could not copy address. Please copy it manually.',
+        variant: 'destructive',
+      });
+    }
+  };
+
   return (
-    <div className="flex flex-col sm:flex-row items-center gap-3">
-      <div className="flex items-center gap-3 rounded-xl border border-border bg-background px-4 py-2 shadow-sm">
-        <div className="flex items-center gap-2">
-          <Wallet className="h-4 w-4 text-[hsl(var(--primary))]" />
-          <span className="font-semibold text-sm">{shortAddress}</span>
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          className={cn(
+            'flex items-center gap-2 rounded-xl border border-border bg-background px-2 sm:px-3 py-2 shadow-sm min-w-0',
+            isWrongNetwork && 'border-red-300',
+          )}
+        >
+          <Wallet className="h-4 w-4 text-[hsl(var(--primary))] flex-shrink-0" />
+          {/* Mobile: icon-only to avoid header overlap */}
+          <span className="hidden sm:inline font-semibold text-sm truncate">{shortAddress}</span>
+          {isWrongNetwork && (
+            <span className="hidden sm:inline-flex text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">
+              Wrong network
+            </span>
+          )}
+          <ChevronDown className="h-4 w-4 opacity-60 flex-shrink-0" />
+        </Button>
+      </PopoverTrigger>
+
+      <PopoverContent align="end" className="w-[min(360px,calc(100vw-2rem))] p-4 rounded-xl">
+        {/* Header row: keep copy icon aligned with address */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Wallet className="h-4 w-4 text-[hsl(var(--primary))] flex-shrink-0" />
+            <span className="font-semibold text-sm truncate">{shortAddress}</span>
+            {isEmbeddedActive && (
+              <span className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 flex-shrink-0">
+                Embedded
+              </span>
+            )}
+          </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={handleCopy}
+            title="Copy address"
+            className="h-9 w-9 flex-shrink-0"
+          >
+            <Copy className="h-4 w-4" />
+          </Button>
         </div>
-        <div className="hidden sm:block h-6 w-px bg-border" />
-        <div className="text-xs text-muted-foreground flex flex-col">
+
+        <div className="mt-2 text-xs text-muted-foreground flex flex-col">
           <span className={cn('font-semibold', isWrongNetwork && 'text-red-500')}>
             Chain: {isWrongNetwork ? 'Wrong network' : targetChainName}
           </span>
           <span>Balance: {balanceFormatted}</span>
         </div>
-      </div>
-      <div className="flex items-center gap-2">
-        {isWrongNetwork && (
+
+        <div className="mt-4 flex flex-col gap-2">
+          {isWrongNetwork && (
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => switchChain?.({ chainId: TARGET_CHAIN_ID })}
+              disabled={isSwitching}
+              className="flex items-center gap-2 justify-start"
+            >
+              <Plug className="h-4 w-4" />
+              {isSwitching ? 'Switching…' : `Switch to ${targetChainName}`}
+            </Button>
+          )}
+
+          <WalletSendDialog disabled={isWrongNetwork} />
+
           <Button
-            variant="destructive"
+            variant="outline"
             size="sm"
-            onClick={() => switchChain?.({ chainId: TARGET_CHAIN_ID })}
-            disabled={isSwitching}
-            className="flex items-center gap-2"
+            onClick={() => logout()}
+            className="flex items-center gap-2 justify-center"
           >
-            <Plug className="h-4 w-4" />
-            {isSwitching ? 'Switching…' : `Switch to ${targetChainName}`}
+            <LogOut className="h-4 w-4" />
+            Disconnect
           </Button>
-        )}
-        <Button variant="outline" size="sm" onClick={() => disconnect()}>
-          Disconnect
-        </Button>
-      </div>
-    </div>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 };
 

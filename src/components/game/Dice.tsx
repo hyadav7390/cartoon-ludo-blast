@@ -1,119 +1,214 @@
-
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { Dices, Loader2 } from 'lucide-react';
+import { motion } from 'framer-motion';
 
 interface DiceProps {
   value: number | null;
   isRolling: boolean;
   onRoll: () => void;
   disabled: boolean;
+  label?: string;
 }
 
-export const Dice: React.FC<DiceProps> = ({ value, isRolling, onRoll, disabled }) => {
-  const getDiceDots = (num: number | null) => {
-    if (!num) return [];
-    
-    const dotPatterns: Record<number, number[]> = {
-      1: [4],
-      2: [0, 8],
-      3: [0, 4, 8],
-      4: [0, 2, 6, 8],
-      5: [0, 2, 4, 6, 8],
-      6: [0, 2, 3, 5, 6, 8]
+const dotPatterns: Record<number, number[]> = {
+  1: [4],
+  2: [0, 8],
+  3: [0, 4, 8],
+  4: [0, 2, 6, 8],
+  5: [0, 2, 4, 6, 8],
+  6: [0, 2, 3, 5, 6, 8],
+};
+
+const DicePips: React.FC<{ value: number }> = ({ value }) => {
+  const dots = dotPatterns[value] ?? [];
+  return (
+    <div className="grid grid-cols-3 gap-1 p-2 h-full w-full">
+      {Array.from({ length: 9 }, (_, i) => (
+        <div
+          // eslint-disable-next-line react/no-array-index-key
+          key={i}
+          className={cn(
+            'rounded-full transition-all duration-150',
+            dots.includes(i)
+              ? 'bg-slate-900/85 w-2 h-2 shadow-inner'
+              : 'bg-transparent w-1 h-1',
+          )}
+          style={{
+            boxShadow: dots.includes(i) ? 'inset 0 1px 1px rgba(0,0,0,0.25)' : undefined,
+          }}
+        />
+      ))}
+    </div>
+  );
+};
+
+const faceRotation: Record<number, { rotateX: number; rotateY: number }> = {
+  1: { rotateX: 0, rotateY: 0 },
+  2: { rotateX: 90, rotateY: 0 },
+  3: { rotateX: 0, rotateY: 90 },
+  4: { rotateX: 0, rotateY: -90 },
+  5: { rotateX: -90, rotateY: 0 },
+  6: { rotateX: 0, rotateY: 180 },
+};
+
+export const Dice: React.FC<DiceProps> = ({ value, isRolling, onRoll, disabled, label }) => {
+  const [animationValue, setAnimationValue] = useState<number>(value ?? 1);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // IMPORTANT:
+  // We may still be “rolling” from the UI’s POV (tx pending), while the contract value
+  // is already visible due to polling. In that case we should STOP the dice animation
+  // and snap to the received face.
+  const shouldSpin = Boolean(isRolling && value === null);
+
+  const displayedValue = useMemo(() => value ?? animationValue, [animationValue, value]);
+
+  // Randomize face while spinning.
+  useEffect(() => {
+    if (!shouldSpin) {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+      return;
+    }
+
+    if (intervalRef.current) return;
+
+    intervalRef.current = setInterval(() => {
+      setAnimationValue((prev) => {
+        const next = Math.floor(Math.random() * 6) + 1;
+        return next !== prev ? next : ((next % 6) + 1);
+      });
+    }, 90);
+
+    return () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
     };
-    
-    return dotPatterns[num] || [];
-  };
+  }, [shouldSpin]);
 
-  const renderDots = () => {
-    const dots = getDiceDots(value);
-    return (
-      <div className="grid grid-cols-3 gap-1 p-2 h-full w-full">
-        {Array.from({ length: 9 }, (_, i) => (
-          <div
-            key={i}
-            className={cn(
-              'rounded-full transition-all duration-200',
-              dots.includes(i) 
-                ? 'bg-slate-800 w-2 h-2 sm:w-3 sm:h-3 shadow-inner' 
-                : 'bg-transparent w-1 h-1'
-            )}
-            style={{
-              boxShadow: dots.includes(i) ? 'inset 0 1px 1px rgba(0,0,0,0.3)' : ''
-            }}
-          />
-        ))}
-      </div>
-    );
-  };
+  // Ensure we show the latest value once available.
+  useEffect(() => {
+    if (value) setAnimationValue(value);
+  }, [value]);
 
-  // Dice animation classes
-  const diceAnimationClass = isRolling 
-    ? 'animate-dice-roll'
-    : value === 6 
-      ? 'animate-bounce' 
-      : '';
+  const canInteract = !disabled && !isRolling;
+  const dist = 40; // half of dice size (w-20/h-20 => 80px)
 
   return (
-    <div className="dice-container flex flex-col items-center space-y-4">
-      <div
-        className={cn(
-          'dice relative w-16 h-16 sm:w-20 sm:h-20 cursor-pointer transition-all duration-300 flex items-center justify-center',
-          diceAnimationClass,
-          disabled && 'opacity-60 cursor-not-allowed',
-          !disabled && !isRolling && 'hover:scale-105'
-        )}
-        style={{
-          perspective: '500px',
-          transformStyle: 'preserve-3d',
-          boxShadow: '0 6px 0 rgba(0,0,0,0.07), 0 8px 16px rgba(0,0,0,0.08)'
-        }}
-        onClick={!disabled && !isRolling ? onRoll : undefined}
-      >
-        {isRolling ? (
-          <div className="text-3xl animate-bounce">🎲</div>
-        ) : value ? (
-          renderDots()
-        ) : (
-          <div className="text-base font-bold text-slate-600">Roll</div>
-        )}
-        
-        {/* Edge lighting effect for subtle 3D appearance */}
-        <div className="absolute inset-0 rounded-xl bg-gradient-to-br from-white/30 to-transparent pointer-events-none" 
-             style={{ clipPath: 'polygon(0 0, 30% 0, 0 30%)' }} />
+    <div className="dice-container flex flex-col items-center gap-3">
+      <div className="relative">
+        <motion.div
+          className={cn(
+            'relative w-20 h-20 select-none',
+            canInteract ? 'cursor-pointer' : 'cursor-not-allowed opacity-70',
+          )}
+          style={{ perspective: 850 }}
+          onClick={canInteract ? onRoll : undefined}
+          role="button"
+          aria-label={label ?? 'Roll dice'}
+          whileHover={canInteract ? { scale: 1.03 } : undefined}
+          whileTap={canInteract ? { scale: 0.98 } : undefined}
+        >
+          <motion.div
+            className="absolute inset-0 transform-gpu"
+            style={{ transformStyle: 'preserve-3d' }}
+            animate={
+              shouldSpin
+                ? {
+                    rotateX: [0, 720],
+                    rotateY: [0, 720],
+                    rotateZ: [0, 360],
+                  }
+                : faceRotation[displayedValue] ?? faceRotation[1]
+            }
+            transition={
+              shouldSpin
+                ? { duration: 1.1, repeat: Infinity, ease: 'linear' }
+                : { duration: 0.55, ease: [0.2, 0.8, 0.2, 1] }
+            }
+          >
+            {([1, 2, 3, 4, 5, 6] as const).map((num) => (
+              <div
+                key={num}
+                className={cn(
+                  'absolute inset-0 rounded-2xl border border-border shadow-lg overflow-hidden',
+                  'bg-white dark:bg-slate-100',
+                )}
+                style={{
+                  transform: (() => {
+                    switch (num) {
+                      case 1:
+                        return `rotateY(0deg) translateZ(${dist}px)`;
+                      case 2:
+                        return `rotateX(-90deg) translateZ(${dist}px)`;
+                      case 3:
+                        return `rotateY(-90deg) translateZ(${dist}px)`;
+                      case 4:
+                        return `rotateY(90deg) translateZ(${dist}px)`;
+                      case 5:
+                        return `rotateX(90deg) translateZ(${dist}px)`;
+                      case 6:
+                        return `rotateY(180deg) translateZ(${dist}px)`;
+                      default:
+                        return `rotateY(0deg) translateZ(${dist}px)`;
+                    }
+                  })(),
+                }}
+              >
+                <DicePips value={num} />
+                {/* highlight/shade */}
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background:
+                      'radial-gradient(120px 120px at 25% 20%, rgba(255,255,255,0.75), transparent 55%),\n                       linear-gradient(145deg, rgba(0,0,0,0.05), transparent 40%)',
+                  }}
+                />
+              </div>
+            ))}
+          </motion.div>
+
+          {/* front-face sheen */}
+          <div
+            className="absolute inset-0 rounded-2xl pointer-events-none"
+            style={{
+              boxShadow:
+                'inset 0 1px 0 rgba(255,255,255,0.7), inset 0 -10px 18px rgba(0,0,0,0.08)',
+            }}
+          />
+
+          {shouldSpin && (
+            <div className="absolute -inset-2 rounded-3xl bg-indigo-500/10 blur-md animate-piece-glow pointer-events-none" />
+          )}
+        </motion.div>
       </div>
-      
+
       <button
         className={cn(
-          'px-5 py-2 rounded-xl font-bold text-base transition-all duration-200 shadow-md border-2',
-          disabled || isRolling 
-            ? 'bg-gray-200 text-gray-500 border-gray-300 cursor-not-allowed' 
-            : 'bg-gradient-to-br from-pink-500 to-pink-600 text-white border-pink-700 hover:from-pink-600 hover:to-pink-700'
+          'px-4 py-2 rounded-xl font-bold text-sm transition-all duration-200 shadow-sm border',
+          disabled || isRolling
+            ? 'bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed dark:bg-slate-800/40 dark:text-slate-300 dark:border-slate-700'
+            : 'bg-indigo-600 text-white border-indigo-700 hover:bg-indigo-700',
         )}
         onClick={onRoll}
         disabled={disabled || isRolling}
-        style={{
-          boxShadow: disabled || isRolling ? '' : '0 4px 0 rgba(190, 24, 93, 0.5)'
-        }}
       >
-        {isRolling ? (
-          <span className="flex items-center justify-center space-x-2">
-            <span className="animate-spin text-base">🎲</span>
-            <span>Rolling...</span>
-          </span>
-        ) : (
-          <span className="flex items-center justify-center space-x-2">
-            <span className="text-lg">🎲</span>
-            <span>Roll Dice</span>
-          </span>
-        )}
+        <span className="inline-flex items-center gap-2">
+          {shouldSpin ? <Loader2 className="h-4 w-4 animate-spin" /> : <Dices className="h-4 w-4" />}
+          {shouldSpin ? 'Rolling…' : label ?? 'Roll'}
+        </span>
       </button>
-      
-      {value && !isRolling && (
-        <div className="text-center bg-gradient-to-b from-pink-50 to-rose-100 border-2 border-rose-200 rounded-lg p-2 shadow-md">
-          <div className="text-xl font-bold mb-1 text-rose-700">{value}</div>
-          <div className="text-sm text-rose-700 font-medium">
-            {value === 6 ? '⭐ Extra Turn! ⭐' : 'Good Roll!'}
+
+      {value && !shouldSpin && (
+        <div className="text-center bg-white/80 border border-slate-200 rounded-lg px-3 py-2 shadow-sm dark:bg-slate-950/25 dark:border-slate-700">
+          <div className="text-lg font-black text-slate-900 dark:text-slate-100">{value}</div>
+          <div className="text-xs text-slate-600 font-semibold dark:text-slate-300">
+            {value === 6 ? 'Extra turn if you can move.' : 'Make your move.'}
           </div>
         </div>
       )}

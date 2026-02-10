@@ -1,6 +1,7 @@
 import React from 'react';
 import { GameState, BOARD_SIZE, PlayerColor, GamePiece as GamePieceType, PLAYER_COLORS } from '@/types/game';
 import { GamePiece } from './GamePiece';
+import PieceIcon from './PieceIcon';
 import { cn } from '@/lib/utils';
 import { MAIN_PATH_POSITIONS, HOME_COLUMN_POSITIONS, START_POSITIONS, SAFE_SQUARES } from '@/utils/boardPositions';
 
@@ -8,12 +9,14 @@ interface GameBoardProps {
   gameState: GameState;
   onPieceClick: (pieceId: string) => void;
   validMoves: string[];
+  animatedPieceId?: string | null;
 }
 
-export const GameBoard: React.FC<GameBoardProps> = ({ 
-  gameState, 
-  onPieceClick, 
-  validMoves 
+export const GameBoard: React.FC<GameBoardProps> = ({
+  gameState,
+  onPieceClick,
+  validMoves,
+  animatedPieceId,
 }) => {
   // Precompute visible path and home column squares from board mapping
   const pathKeySet = React.useMemo(() => new Set(MAIN_PATH_POSITIONS.map(p => `${p.x},${p.y}`)), []);
@@ -59,11 +62,16 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const isCenterArea = (x: number, y: number): boolean => x >= 6 && x <= 8 && y >= 6 && y <= 8;
 
   const getHomeBgClasses = (color: PlayerColor) => {
+    // Home blocks should stay readable in light theme and become darker + richer in dark theme.
     switch (color) {
-      case 'blue': return 'bg-blue-100 border-blue-200';
-      case 'green': return 'bg-green-100 border-green-200';
-      case 'yellow': return 'bg-yellow-100 border-yellow-200';
-      case 'red': return 'bg-red-100 border-red-200';
+      case 'blue':
+        return 'bg-blue-100 border-blue-200 dark:bg-blue-500/15 dark:border-blue-500/30';
+      case 'green':
+        return 'bg-green-100 border-green-200 dark:bg-green-500/15 dark:border-green-500/30';
+      case 'yellow':
+        return 'bg-yellow-100 border-yellow-200 dark:bg-yellow-500/15 dark:border-yellow-500/30';
+      case 'red':
+        return 'bg-red-100 border-red-200 dark:bg-red-500/15 dark:border-red-500/30';
     }
   };
 
@@ -96,31 +104,42 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     const isSafe = typeof idx === 'number' && safeIndexSet.has(idx);
     const startColor = typeof idx === 'number' ? startIndexToColor.get(idx) || null : null;
 
-    let squareClasses = 'board-square relative z-10 w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 border transition-all duration-200 flex items-center justify-center rounded-md';
+    let squareClasses = 'board-square relative z-10 border transition-all duration-200 flex items-center justify-center rounded-md';
 
     if (homeColumnColor) {
+      // Home columns are colored tracks. Keep them vivid in light theme,
+      // and use translucent tints in dark theme.
       switch (homeColumnColor) {
         case 'red':
-          squareClasses += ' bg-red-200 border-red-300 shadow-sm'; break;
+          squareClasses +=
+            ' bg-red-200/80 border-red-300 shadow-sm dark:bg-red-500/20 dark:border-red-500/30';
+          break;
         case 'blue':
-          squareClasses += ' bg-blue-200 border-blue-300 shadow-sm'; break;
+          squareClasses +=
+            ' bg-blue-200/80 border-blue-300 shadow-sm dark:bg-blue-500/20 dark:border-blue-500/30';
+          break;
         case 'green':
-          squareClasses += ' bg-green-200 border-green-300 shadow-sm'; break;
+          squareClasses +=
+            ' bg-green-200/80 border-green-300 shadow-sm dark:bg-green-500/20 dark:border-green-500/30';
+          break;
         case 'yellow':
-          squareClasses += ' bg-yellow-200 border-yellow-300 shadow-sm'; break;
+          squareClasses +=
+            ' bg-yellow-200/85 border-yellow-300 shadow-sm dark:bg-yellow-500/20 dark:border-yellow-500/30';
+          break;
       }
     } else {
-      // Main path base
-      squareClasses += ' bg-white hover:bg-sky-100 border-blue-100 shadow-sm';
+      // Main path base (use board-square theme background; avoid hard-coded white)
+      squareClasses += ' shadow-sm hover:brightness-[1.04] dark:hover:brightness-[1.08]';
+
       if (startColor) {
         // Strong border for start squares
-        if (startColor === 'blue') squareClasses += ' bg-white border-4 border-blue-300';
-        if (startColor === 'green') squareClasses += ' bg-white border-4 border-green-300';
-        if (startColor === 'yellow') squareClasses += ' bg-white border-4 border-yellow-300';
-        if (startColor === 'red') squareClasses += ' bg-white border-4 border-red-300';
+        if (startColor === 'blue') squareClasses += ' border-4 border-blue-300 dark:border-blue-400/50';
+        if (startColor === 'green') squareClasses += ' border-4 border-green-300 dark:border-green-400/50';
+        if (startColor === 'yellow') squareClasses += ' border-4 border-yellow-300 dark:border-yellow-400/50';
+        if (startColor === 'red') squareClasses += ' border-4 border-red-300 dark:border-red-400/50';
       } else if (isSafe) {
         // Distinct tint for safe squares
-        squareClasses += ' bg-emerald-200 border-emerald-300';
+        squareClasses += ' bg-indigo-200/80 border-indigo-300 dark:bg-indigo-500/20 dark:border-indigo-500/30';
       }
     }
 
@@ -130,7 +149,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       <div
         key={`${x}-${y}`}
         className={cn(squareClasses)}
-        style={{ gridColumn: x + 1, gridRow: y + 1 }}
+        style={{
+          gridColumn: x + 1,
+          gridRow: y + 1,
+          width: 'var(--cellSize)',
+          height: 'var(--cellSize)',
+        }}
       >
         {piecesAtPosition.map((piece, index) => (
           <GamePiece
@@ -138,6 +162,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             piece={piece}
             onClick={() => onPieceClick(piece.id)}
             isValid={validMoves.includes(piece.id)}
+            isRecentlyMoved={Boolean(animatedPieceId && animatedPieceId === piece.id)}
             stackIndex={index}
             totalStack={piecesAtPosition.length}
           />
@@ -146,18 +171,20 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         {/* Overlays */}
         {isSafe && !startColor && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className="text-base sm:text-lg text-emerald-700 drop-shadow-sm font-bold">★</div>
+            <div className="text-base sm:text-lg text-indigo-700 dark:text-indigo-200 drop-shadow-sm font-bold">★</div>
           </div>
         )}
         {startColor && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <div className={cn(
-              "w-2 h-2 rounded-full shadow-sm",
-              startColor === 'red' && "bg-red-500",
-              startColor === 'blue' && "bg-blue-500", 
-              startColor === 'green' && "bg-green-500",
-              startColor === 'yellow' && "bg-yellow-500"
-            )}></div>
+            <div
+              className={cn(
+                'w-2 h-2 rounded-full shadow-sm',
+                startColor === 'red' && 'bg-red-500',
+                startColor === 'blue' && 'bg-blue-500',
+                startColor === 'green' && 'bg-green-500',
+                startColor === 'yellow' && 'bg-yellow-500',
+              )}
+            />
           </div>
         )}
       </div>
@@ -215,23 +242,44 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         {/* Pieces layer in fixed 2x2 grid */}
         <div className="absolute inset-0 rounded-lg">
           {piecesInHome.map((piece, idx) => {
-            const slot = getHomeGridPositions()[idx % 4];
+            const pieceSlotIndex = (piece.pieceIndex ?? Number(piece.id.split('-')[1] ?? idx)) % 4;
+            const slot = getHomeGridPositions()[pieceSlotIndex];
             const isValid = validMoves.includes(piece.id);
             return (
               <div
                 key={piece.id}
                 className={cn(
-                  'absolute w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 rounded-full border-2 shadow-md transition-transform duration-200',
-                  getPieceClasses(color),
-                  isValid ? 'ring-2 ring-white animate-pulse cursor-pointer' : 'opacity-95'
+                  'absolute transition-transform duration-200',
+                  isValid ? 'cursor-pointer hover:scale-105' : 'opacity-95 cursor-not-allowed',
                 )}
                 style={{
-                  left: `calc(${slot.left}% - 12px)`,
-                  top: `calc(${slot.top}% - 12px)`,
+                  width: 'var(--homePieceSize)',
+                  height: 'var(--homePieceSize)',
+                  left: `${slot.left}%`,
+                  top: `${slot.top}%`,
+                  transform: 'translate(-50%, -55%)',
                   zIndex: 20,
+                  filter: 'drop-shadow(0 6px 10px rgba(0,0,0,0.18))',
                 }}
+                role="button"
+                aria-label={`Home piece ${piece.pieceIndex + 1}`}
                 onClick={isValid ? () => onPieceClick(piece.id) : undefined}
-              />
+              >
+                <div
+                  className={cn(
+                    'relative w-full h-full',
+                    isValid && 'ring-2 ring-white/75 dark:ring-white/30 rounded-full',
+                  )}
+                >
+                  {isValid && (
+                    <>
+                      <div className="absolute -inset-2 rounded-full bg-white/20 dark:bg-white/5 blur-md animate-piece-glow pointer-events-none" />
+                      <div className="absolute -inset-0.5 rounded-full ring-2 ring-indigo-300/70 dark:ring-indigo-400/50 animate-piece-ring pointer-events-none" />
+                    </>
+                  )}
+                  <PieceIcon color={color} className="w-full h-full" />
+                </div>
+              </div>
             );
           })}
         </div>
@@ -247,7 +295,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
     return (
       <div
-        className="relative rounded-xl border-2 bg-amber-100/90 border-amber-200 flex items-center justify-center"
+        className="relative rounded-xl border-2 bg-amber-100/90 border-amber-200 flex items-center justify-center dark:bg-amber-500/10 dark:border-amber-500/25"
         style={{ gridColumn: '7 / 10', gridRow: '7 / 10' }}
       >
         <div className="text-2xl md:text-3xl">🏆</div>
@@ -259,9 +307,18 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           return (
             <div
               key={pc.id}
-              className={cn('absolute w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 rounded-full border-2 shadow-md', getPieceClasses(pc.color))}
-              style={{ left: `calc(${left}% - 12px)`, top: `calc(${top}% - 12px)` }}
-            />
+              className="absolute"
+              style={{
+                width: 'var(--pieceSize)',
+                height: 'var(--pieceSize)',
+                left: `${left}%`,
+                top: `${top}%`,
+                transform: 'translate(-50%, -55%)',
+                filter: 'drop-shadow(0 6px 10px rgba(0,0,0,0.16))',
+              }}
+            >
+              <PieceIcon color={pc.color} className="w-full h-full" />
+            </div>
           );
         })}
       </div>
@@ -269,12 +326,25 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   };
 
   return (
-    <div className="game-board relative mx-auto p-4">
-      <div 
-        className="grid gap-0.5 p-4 rounded-lg shadow-md border-2 border-blue-200 bg-white"
-        style={{ 
-          gridTemplateColumns: `repeat(${BOARD_SIZE}, 1fr)`,
-          gridTemplateRows: `repeat(${BOARD_SIZE}, 1fr)`,
+    <div
+      className="game-board relative mx-auto p-2 sm:p-3"
+      style={
+        {
+          // Responsive board sizing.
+          // 15x15 cells + padding should stay usable on mobile.
+          '--cellSize': 'clamp(18px, 5.2vw, 44px)',
+          '--pieceSize': 'clamp(14px, 4.2vw, 34px)',
+          '--homePieceSize': 'clamp(16px, 4.6vw, 36px)',
+        } as React.CSSProperties
+      }
+    >
+      <div
+        className="grid gap-[2px] p-2 sm:p-3 rounded-lg shadow-md border-2"
+        style={{
+          gridTemplateColumns: `repeat(${BOARD_SIZE}, var(--cellSize))`,
+          gridTemplateRows: `repeat(${BOARD_SIZE}, var(--cellSize))`,
+          background: 'hsl(var(--board-bg))',
+          borderColor: 'hsl(var(--board-border))',
         }}
       >
         {/* Merged Home Areas */}
@@ -293,16 +363,16 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       </div>
       
       {/* Home area labels */}
-      <div className="absolute top-6 left-6 bg-red-100 text-red-700 font-bold text-xs px-2 py-1 rounded-md shadow-sm border border-red-200">
+      <div className="absolute top-6 left-6 bg-red-100 text-red-700 font-bold text-xs px-2 py-1 rounded-md shadow-sm border border-red-200 dark:bg-red-500/15 dark:text-red-200 dark:border-red-500/30">
         RED HOME
       </div>
-      <div className="absolute top-6 right-6 bg-blue-100 text-blue-700 font-bold text-xs px-2 py-1 rounded-md shadow-sm border border-blue-200">
+      <div className="absolute top-6 right-6 bg-blue-100 text-blue-700 font-bold text-xs px-2 py-1 rounded-md shadow-sm border border-blue-200 dark:bg-blue-500/15 dark:text-blue-200 dark:border-blue-500/30">
         BLUE HOME
       </div>
-      <div className="absolute bottom-6 right-6 bg-yellow-100 text-yellow-700 font-bold text-xs px-2 py-1 rounded-md shadow-sm border border-yellow-200">
+      <div className="absolute bottom-6 right-6 bg-yellow-100 text-yellow-700 font-bold text-xs px-2 py-1 rounded-md shadow-sm border border-yellow-200 dark:bg-yellow-500/15 dark:text-yellow-200 dark:border-yellow-500/30">
         YELLOW HOME
       </div>
-      <div className="absolute bottom-6 left-6 bg-green-100 text-green-700 font-bold text-xs px-2 py-1 rounded-md shadow-sm border border-green-200">
+      <div className="absolute bottom-6 left-6 bg-green-100 text-green-700 font-bold text-xs px-2 py-1 rounded-md shadow-sm border border-green-200 dark:bg-green-500/15 dark:text-green-200 dark:border-green-500/30">
         GREEN HOME
       </div>
     </div>

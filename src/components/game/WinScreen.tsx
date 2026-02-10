@@ -82,10 +82,15 @@ export const WinScreen: React.FC<WinScreenProps> = ({ winner, onPlayAgain, sound
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <button
+              type="button"
               className="game-button success"
-              onClick={onPlayAgain}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onPlayAgain();
+              }}
             >
-              Play Again
+              Go back to lobby
             </button>
           </div>
         </div>

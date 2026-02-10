@@ -1,94 +1,102 @@
-
 import React from 'react';
 import { GamePiece as GamePieceType } from '@/types/game';
 import { cn } from '@/lib/utils';
+import PieceIcon from './PieceIcon';
+import { motion } from 'framer-motion';
 
 interface GamePieceProps {
   piece: GamePieceType;
   onClick: () => void;
   isValid: boolean;
+  isRecentlyMoved?: boolean;
   stackIndex: number;
   totalStack: number;
 }
 
-export const GamePiece: React.FC<GamePieceProps> = ({ 
-  piece, 
-  onClick, 
-  isValid, 
-  stackIndex, 
-  totalStack 
+export const GamePiece: React.FC<GamePieceProps> = ({
+  piece,
+  onClick,
+  isValid,
+  isRecentlyMoved = false,
+  stackIndex,
+  totalStack,
 }) => {
   const getStackOffset = () => {
     if (totalStack === 1) return { x: 0, y: 0 };
-    
+
     // Offset for proper stacking
     const radius = 6;
     const angle = (stackIndex * 2 * Math.PI) / totalStack;
     return {
       x: radius * Math.cos(angle),
-      y: radius * Math.sin(angle)
+      y: radius * Math.sin(angle),
     };
   };
 
   const stackOffset = getStackOffset();
 
-  // Enhanced color classes with gradient effects
-  const getColorClasses = (color: string) => {
-    switch (color) {
-      case 'red':
-        return 'bg-gradient-to-b from-red-500 to-red-600 border-red-700 shadow-red-300';
-      case 'blue':
-        return 'bg-gradient-to-b from-blue-500 to-blue-600 border-blue-700 shadow-blue-300';
-      case 'green':
-        return 'bg-gradient-to-b from-green-500 to-green-600 border-green-700 shadow-green-300';
-      case 'yellow':
-        return 'bg-gradient-to-b from-yellow-400 to-yellow-500 border-yellow-600 shadow-yellow-300';
-      default:
-        return 'bg-gradient-to-b from-gray-400 to-gray-500 border-gray-600 shadow-gray-300';
-    }
-  };
+  const canClick = isValid;
 
   return (
-    <div
+    <motion.div
+      layout
+      layoutId={piece.id}
       className={cn(
-        'absolute w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 rounded-full border-2 transition-all duration-300',
-        getColorClasses(piece.color),
-        'shadow-md',
-        piece.isFinished ? 'ring-2 ring-amber-400' : '',
-        isValid ? 'cursor-pointer hover:scale-110 animate-pulse ring-2 ring-white z-20' : '',
-        !isValid && piece.isInHome && 'opacity-90 hover:opacity-100',
-        !isValid && !piece.isInHome && 'cursor-not-allowed opacity-90'
+        'absolute select-none flex items-center justify-center',
+        canClick ? 'cursor-pointer z-20' : 'cursor-not-allowed opacity-90',
       )}
       style={{
-        left: `calc(50% - ${totalStack === 1 ? '14px' : '12px'} + ${stackOffset.x}px)`,
-        top: `calc(50% - ${totalStack === 1 ? '14px' : '12px'} + ${stackOffset.y}px)`,
+        width: 'var(--pieceSize)',
+        height: 'var(--pieceSize)',
+        left: `calc(50% + ${stackOffset.x}px - (var(--pieceSize) / 2))`,
+        top: `calc(50% + ${stackOffset.y}px - (var(--pieceSize) / 2))`,
         zIndex: 10 + stackIndex,
-        boxShadow: isValid 
-          ? '0 0 10px rgba(255, 255, 255, 0.6), 0 4px 6px rgba(0, 0, 0, 0.3)' 
-          : '0 3px 5px rgba(0, 0, 0, 0.2)',
+        filter: canClick
+          ? 'drop-shadow(0 8px 12px rgba(0,0,0,0.20))'
+          : 'drop-shadow(0 4px 8px rgba(0,0,0,0.16))',
       }}
-      onClick={isValid ? onClick : undefined}
+      onClick={canClick ? onClick : undefined}
+      role="button"
+      aria-label={`Piece ${piece.pieceIndex + 1}`}
+      whileHover={canClick ? { scale: 1.05 } : undefined}
+      whileTap={canClick ? { scale: 0.98 } : undefined}
+      transition={{ type: 'spring', stiffness: 650, damping: 40, mass: 0.55 }}
     >
-      {/* Inner highlight for subtle 3D effect */}
-      <div className="absolute inset-1.5 rounded-full bg-white/30 pointer-events-none" 
-           style={{ clipPath: 'circle(40% at 30% 30%)' }} />
-      
-      {/* Piece number */}
-      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-        <span className="text-xs font-bold text-white drop-shadow-sm">
-          {parseInt(piece.id.split('-')[1]) + 1}
-        </span>
-      </div>
-      
-      {/* Glow effect for valid moves */}
-      {isValid && (
-        <div className="absolute -inset-1 rounded-full bg-white/40 pointer-events-none animate-ping opacity-70" />
-      )}
+      <motion.div
+        className={cn(
+          'relative w-full h-full',
+          piece.isFinished && 'ring-2 ring-amber-400 rounded-full',
+        )}
+        animate={
+          isRecentlyMoved
+            ? { y: [0, -10, 0], scale: [1, 1.06, 1] }
+            : isValid
+              ? { y: [0, -5, 0] }
+              : { y: 0 }
+        }
+        transition={
+          isRecentlyMoved
+            ? { duration: 0.35, ease: 'easeOut' }
+            : isValid
+              ? { duration: 0.9, repeat: Infinity, repeatType: 'mirror', ease: 'easeInOut' }
+              : { duration: 0.2 }
+        }
+      >
+        {/* Valid-move glow */}
+        {isValid && (
+          <>
+            <div className="absolute -inset-2 rounded-full bg-white/15 dark:bg-white/5 blur-md animate-piece-glow pointer-events-none" />
+            <div className="absolute -inset-0.5 rounded-full ring-2 ring-indigo-300/80 dark:ring-indigo-400/60 animate-piece-ring pointer-events-none" />
+          </>
+        )}
 
-      {/* Finish indicator */}
-      {piece.isFinished && (
-        <div className="absolute -right-1 -top-1 w-2 h-2 bg-amber-300 rounded-full border border-amber-500 z-30"></div>
-      )}
-    </div>
+        <PieceIcon color={piece.color} className="w-full h-full" />
+
+        {/* Small index badge (helps distinguish stacks) */}
+        <div className="absolute -bottom-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-white/90 border border-slate-200 text-[10px] font-black text-slate-700 flex items-center justify-center shadow dark:bg-slate-950/70 dark:border-slate-700 dark:text-slate-200">
+          {parseInt(piece.id.split('-')[1]) + 1}
+        </div>
+      </motion.div>
+    </motion.div>
   );
 };

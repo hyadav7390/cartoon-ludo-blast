@@ -3,13 +3,13 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Cartoon Ludo Blast Design System - Bright, Playful, Professional */
+/* Ludo UI Design System - Modern, Chess.com-inspired */
 
 @layer base {
   :root {
     /* Cartoon Color Palette */
-    --background: 204 80% 92%; /* Sky blue */
-    --foreground: 220 25% 15%; /* Deep navy text */
+    --background: 210 40% 98%; /* Slate 50 */
+    --foreground: 222 47% 11%; /* Slate 900 */
     
     /* Board Colors */
     --board-bg: 0 0% 100%; /* White board */
@@ -32,9 +32,14 @@
     --card-foreground: 220 25% 15%;
     --card-border: 204 40% 80%;
 
-    --primary: 340 85% 60%; /* Pink */
+    /* Popovers / dropdowns (Radix / shadcn) */
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+
+    /* Primary actions (Apple Arcade-ish purple) */
+    --primary: 262 83% 58%; /* #7C3AED */
     --primary-foreground: 0 0% 100%;
-    --primary-hover: 340 85% 50%;
+    --primary-hover: 262 83% 52%;
 
     --secondary: 200 60% 92%;
     --secondary-foreground: 220 25% 15%;
@@ -42,8 +47,8 @@
     --muted: 204 40% 85%;
     --muted-foreground: 220 15% 35%;
 
-    --accent: 40 95% 60%;
-    --accent-foreground: 20 20% 15%;
+    --accent: 262 85% 94%;
+    --accent-foreground: 222 47% 11%;
 
     --success: 150 70% 45%;
     --success-foreground: 0 0% 100%;
@@ -54,19 +59,20 @@
     --destructive: 0 75% 55%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 204 40% 75%;
+    --border: 214 32% 91%;
     --input: 0 0% 100%;
-    --ring: 340 85% 60%;
+    --ring: 224 76% 48%;
 
     --radius: 1rem;
 
     /* Gradients */
-    --gradient-bg: radial-gradient(1200px 800px at 10% 20%, hsl(200 80% 95%), transparent 60%),
-                   radial-gradient(1000px 600px at 90% 10%, hsl(195 80% 96%), transparent 60%),
-                   linear-gradient(180deg, hsl(204 80% 92%), hsl(200 80% 90%));
-    --gradient-board: linear-gradient(145deg, hsl(0 0% 100%), hsl(200 40% 97%));
-    --gradient-card: linear-gradient(145deg, hsl(0 0% 100%), hsl(204 40% 96%));
-    --gradient-primary: linear-gradient(135deg, hsl(340 85% 60%), hsl(340 85% 50%));
+    --gradient-bg: radial-gradient(1200px 800px at 10% 20%, hsl(262 100% 98%), transparent 60%),
+                   radial-gradient(1000px 600px at 90% 10%, hsl(224 100% 98%), transparent 60%),
+                   radial-gradient(900px 500px at 80% 80%, hsl(290 100% 97%), transparent 55%),
+                   linear-gradient(180deg, hsl(210 40% 98%), hsl(210 40% 96%));
+    --gradient-board: linear-gradient(145deg, hsl(0 0% 100%), hsl(210 40% 97%));
+    --gradient-card: linear-gradient(145deg, hsl(0 0% 100%), hsl(210 40% 97%));
+    --gradient-primary: linear-gradient(135deg, hsl(224 76% 48%), hsl(224 76% 42%));
 
     /* Shadows */
     --shadow-soft: 0 4px 10px -4px hsl(210 40% 30% / 0.25);
@@ -76,25 +82,46 @@
   }
 
   .dark {
-    --background: 210 65% 12%;
+    --background: 222 47% 11%;
     --foreground: 210 30% 98%;
-    --card: 210 25% 16%;
+
+    /* Board colors */
+    --board-bg: 222 47% 11%;
+    --board-border: 224 35% 35%;
+    --board-cell-light: 222 35% 16%;
+    --board-cell-dark: 222 30% 13%;
+
+    --card: 222 35% 14%;
     --card-foreground: 210 30% 98%;
-    --popover: 210 25% 16%;
+
+    --popover: 222 35% 14%;
     --popover-foreground: 210 30% 98%;
-    --primary: 340 85% 60%;
+
+    --primary: 262 83% 62%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 210 30% 20%;
+    --primary-hover: 262 83% 56%;
+
+    --secondary: 222 30% 18%;
     --secondary-foreground: 210 30% 98%;
-    --muted: 210 25% 24%;
-    --muted-foreground: 210 20% 70%;
-    --accent: 40 95% 60%;
-    --accent-foreground: 20 20% 15%;
+
+    --muted: 222 25% 22%;
+    --muted-foreground: 210 20% 72%;
+
+    --accent: 222 30% 18%;
+    --accent-foreground: 210 30% 98%;
+
     --destructive: 0 70% 55%;
     --destructive-foreground: 0 0% 100%;
-    --border: 210 25% 24%;
-    --input: 210 25% 24%;
-    --ring: 340 85% 60%;
+
+    --border: 222 25% 22%;
+    --input: 222 25% 22%;
+    --ring: 262 83% 62%;
+
+    --gradient-bg: radial-gradient(1100px 700px at 10% 20%, hsl(262 80% 20% / 0.45), transparent 60%),
+      radial-gradient(900px 600px at 90% 10%, hsl(290 80% 18% / 0.35), transparent 60%),
+      linear-gradient(180deg, hsl(222 47% 11%), hsl(222 47% 9%));
+    --gradient-board: linear-gradient(145deg, hsl(222 35% 16%), hsl(222 35% 13%));
+    --gradient-card: linear-gradient(145deg, hsl(222 35% 14%), hsl(222 35% 12%));
   }
 }
 
@@ -114,11 +141,26 @@
 @layer components {
   /* Scene background for game screens */
   .cartoon-stage {
-    /* background: var(--gradient-bg); */
-    background-image: url('./bg.png');
-    background-size: cover;
+    /* Modern, chess.com-ish neutral backdrop (subtle pattern + soft blobs). */
+    background-image:
+      url('/bg-grid.svg'),
+      radial-gradient(1200px 800px at 10% 20%, hsl(262 100% 98% / 0.85), transparent 60%),
+      radial-gradient(1000px 600px at 90% 10%, hsl(290 100% 97% / 0.55), transparent 60%),
+      linear-gradient(180deg, hsl(210 40% 98% / 0.96), hsl(210 40% 96% / 0.96));
+    background-size: 160px 160px, cover, cover, cover;
     background-position: center;
-    background-repeat: no-repeat;
+    background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  }
+
+  .dark .cartoon-stage {
+    background-image:
+      url('/bg-grid-dark.svg'),
+      radial-gradient(1200px 800px at 10% 20%, hsl(262 80% 20% / 0.35), transparent 60%),
+      radial-gradient(1000px 600px at 90% 10%, hsl(290 80% 18% / 0.25), transparent 60%),
+      linear-gradient(180deg, hsl(222 47% 11% / 0.96), hsl(222 47% 9% / 0.96));
+    background-size: 160px 160px, cover, cover, cover;
+    background-position: center;
+    background-repeat: repeat, no-repeat, no-repeat, no-repeat;
   }
 
   /* Game Board Styling */
@@ -127,7 +169,7 @@
     background: var(--gradient-board);
     box-shadow: var(--shadow-strong);
     border-radius: 1.25rem;
-    border: 4px solid hsl(var(--board-border));
+    border: 2px solid hsl(var(--board-border));
   }
 
   .board-square {
@@ -155,7 +197,7 @@
   .game-piece {
     @apply absolute rounded-full transition-all duration-300 cursor-pointer;
     box-shadow: var(--shadow-soft);
-    border: 3px solid #fff;
+    border: 2px solid #fff;
   }
 
   .game-piece:hover {
@@ -168,14 +210,14 @@
     @apply relative rounded-xl p-4;
     background: var(--gradient-card);
     box-shadow: var(--shadow-medium);
-    border: 3px solid hsl(var(--border));
+    border: 1px solid hsl(var(--border));
   }
 
   .dice {
     @apply relative rounded-xl;
     background: linear-gradient(145deg, #ffffff, #eef6ff);
     box-shadow: var(--shadow-soft);
-    border: 3px solid hsl(var(--border));
+    border: 1px solid hsl(var(--border));
   }
 
   .dice.rolling {
@@ -185,16 +227,16 @@
   /* UI Cards */
   .game-card {
     @apply rounded-xl p-4;
-    background: var(--gradient-card);
-    box-shadow: var(--shadow-medium);
-    border: 3px solid hsl(var(--border));
+    background: hsl(var(--card));
+    border: 1px solid hsl(var(--border));
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), 0 10px 30px rgba(15, 23, 42, 0.06);
   }
 
   .player-indicator {
-    @apply rounded-xl p-3 transition-all duration-300;
-    background: var(--gradient-card);
-    box-shadow: var(--shadow-soft);
-    border: 3px solid hsl(var(--border));
+    @apply rounded-xl p-3 transition-all duration-200;
+    background: hsl(var(--card));
+    border: 1px solid hsl(var(--border));
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04), 0 10px 20px rgba(15, 23, 42, 0.05);
   }
 
   .player-indicator.active {
@@ -204,21 +246,21 @@
 
   /* Buttons */
   .game-button {
-    @apply px-6 py-3 rounded-xl font-bold text-lg transition-all duration-300;
-    background: var(--gradient-primary);
+    /* chess.com-ish: flat, confident, no bouncy scaling */
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg font-semibold transition-colors duration-150;
+    background: hsl(var(--primary));
     color: hsl(var(--primary-foreground));
-    box-shadow: var(--shadow-soft);
-    border: 3px solid hsl(var(--border));
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.06), 0 6px 16px rgba(15, 23, 42, 0.08);
+    border: 1px solid rgba(15, 23, 42, 0.10);
   }
 
   .game-button:hover {
-    @apply scale-105;
-    box-shadow: var(--shadow-medium);
-    background: linear-gradient(135deg, hsl(var(--primary-hover)), hsl(var(--primary)));
+    background: hsl(var(--primary-hover));
   }
 
   .game-button:active {
-    @apply scale-95;
+    transform: translateY(1px);
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.06), 0 4px 10px rgba(15, 23, 42, 0.10);
   }
 
   .game-button.success {
@@ -238,6 +280,42 @@
 
   .animate-dice-roll {
     animation: dice-roll 0.6s linear;
+  }
+
+  @keyframes piece-jump {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-6px); }
+  }
+
+  @keyframes piece-land {
+    0% { transform: translateY(-10px) scale(1.05); }
+    100% { transform: translateY(0) scale(1); }
+  }
+
+  .animate-piece-jump {
+    animation: piece-jump 700ms ease-in-out infinite;
+  }
+
+  .animate-piece-land {
+    animation: piece-land 250ms ease-out;
+  }
+
+  @keyframes piece-glow {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 0.7; }
+  }
+
+  @keyframes piece-ring {
+    0%, 100% { opacity: 0.55; transform: scale(1); }
+    50% { opacity: 0.95; transform: scale(1.06); }
+  }
+
+  .animate-piece-glow {
+    animation: piece-glow 900ms ease-in-out infinite;
+  }
+
+  .animate-piece-ring {
+    animation: piece-ring 900ms ease-in-out infinite;
   }
 
   /* Utility Classes */

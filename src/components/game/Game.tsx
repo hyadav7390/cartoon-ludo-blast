@@ -1,5 +1,5 @@
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useGameLogic, type LobbySummary } from '@/hooks/useGameLogic';
 import { GameBoard } from './GameBoard';
 import { Dice } from './Dice';
@@ -7,27 +7,52 @@ import { PlayerIndicator } from './PlayerIndicator';
 import { GameMessage } from './GameMessage';
 import { WinScreen } from './WinScreen';
 import WalletConnectButton from '@/components/wallet/WalletConnectButton';
+import SiteHeader from '@/components/layout/SiteHeader';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { useToast } from '@/hooks/use-toast';
+import { useTheme } from '@/components/theme/ThemeProvider';
 import { cn } from '@/lib/utils';
 import { playSound } from '@/utils/gameUtils';
 import type { ActivityEntryView } from '@/types/game';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { formatEther } from 'viem';
+import { MoreVertical, Volume2, VolumeX } from 'lucide-react';
+import ThemeToggleIconButton from '@/components/theme/ThemeToggleIconButton';
 
 const shorten = (value: string) => `${value.slice(0, 6)}...${value.slice(-4)}`;
 
-const LobbyCard: React.FC<{ title: string; description: string; children: React.ReactNode }> = ({
-  title,
-  description,
-  children,
-}) => (
+const LobbyCard: React.FC<{
+  title: string;
+  description: string;
+  children: React.ReactNode;
+  showBrand?: boolean;
+}> = ({ title, description, children, showBrand = true }) => (
   <div className="game-card w-full max-w-3xl mx-auto space-y-6 text-center">
-    <div className="text-6xl">🎲</div>
-    <div>
-      <h1 className="text-4xl font-bold text-shadow">LUDO</h1>
-      <p className="text-muted-foreground font-medium mt-2">{description}</p>
-    </div>
+    {showBrand ? (
+      <>
+        <div className="flex items-center justify-center">
+          <img src="/logo.svg" alt="LudoBlast" className="h-16 w-16" />
+        </div>
+        <div>
+          <h1 className="text-3xl sm:text-4xl font-bold text-shadow">LudoBlast</h1>
+          <p className="text-muted-foreground font-medium mt-2">{description}</p>
+        </div>
+      </>
+    ) : (
+      <p className="text-muted-foreground font-medium">{description}</p>
+    )}
+
     <div className="space-y-6">
-      <h2 className="text-2xl font-bold">{title}</h2>
+      <h2 className="text-xl sm:text-2xl font-bold">{title}</h2>
       {children}
     </div>
   </div>
@@ -65,25 +90,35 @@ const GameLobby: React.FC<{
   onBetAmountChange,
 }) => {
   const createOptions = [2, 4];
-  const durationOptions = [30, 45, 60];
-  const quickBetPresets = ['0.01', '0.05', '0.1'];
+  // IMPORTANT: On Sepolia, tx confirmations can easily exceed 30–60s.
+  // Short turn timers lead to accidental deadline misses and players getting dropped.
+  const durationOptions = [60, 120, 180];
+  const quickBetPresets = ['0.001', '0.005', '0.01'];
 
   return (
-    <LobbyCard title="Choose your adventure" description="Stake your colors, queue a match, or hop into an open arena.">
+    <LobbyCard
+      title="Pick a match"
+      description="Create a new lobby or join an existing one."
+      showBrand={false}
+    >
+      <p className="text-sm text-muted-foreground -mt-2">
+        MVP runs on Sepolia. Pick a small stake (testnet ETH) and play.
+      </p>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
-        <div className="rounded-2xl bg-white/85 p-4 shadow-lg border border-pink-100">
+        <div className="game-card rounded-2xl p-4">
           <p className="text-xs uppercase tracking-wide text-muted-foreground font-semibold">Bet amount (ETH)</p>
           <div className="flex items-center gap-3 mt-3">
             <div className="flex-1 relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">Ξ</span>
               <input
                 type="number"
-                min="0.001"
-                step="0.01"
+                min="0.0001"
+                step="0.0001"
                 value={betAmount}
                 onChange={(event) => onBetAmountChange(event.target.value)}
-                className="w-full rounded-xl border border-pink-200 bg-white/80 py-2 pl-7 pr-3 text-sm font-semibold focus:border-pink-400 focus:outline-none focus:ring-2 focus:ring-pink-100"
-                placeholder="0.05"
+                className="w-full rounded-xl border border-slate-200 bg-white/80 py-2 pl-7 pr-3 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-950/30 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-indigo-400 dark:focus:ring-indigo-500/30"
+                placeholder="0.01"
               />
             </div>
             <div className="flex gap-1">
@@ -91,8 +126,8 @@ const GameLobby: React.FC<{
                 <button
                   key={preset}
                   className={cn(
-                    'px-2 py-1 rounded-lg text-xs font-semibold border border-pink-200 text-pink-600 hover:bg-pink-50',
-                    betAmount === preset && 'bg-pink-500 text-white border-pink-500',
+                    'px-2 py-1 rounded-lg text-xs font-semibold border border-border text-foreground/80 hover:bg-accent',
+                    betAmount === preset && 'bg-indigo-600 text-white border-indigo-600',
                   )}
                   onClick={() => onBetAmountChange(preset)}
                 >
@@ -101,9 +136,12 @@ const GameLobby: React.FC<{
               ))}
             </div>
           </div>
-          <p className="text-xs text-muted-foreground mt-2">Winner receives the full prize pool. Funds stay escrowed on-chain until the match ends.</p>
+          <p className="text-xs text-muted-foreground mt-2">
+            This is testnet ETH for now (no real money). Winner takes the prize pool.
+          </p>
         </div>
-        <div className="rounded-2xl bg-white/85 p-4 shadow-lg border border-sky-100">
+
+        <div className="game-card rounded-2xl p-4">
           <p className="text-xs uppercase tracking-wide text-muted-foreground font-semibold">Turn duration</p>
           <div className="flex flex-wrap gap-2 mt-3">
             {durationOptions.map((duration) => (
@@ -111,41 +149,34 @@ const GameLobby: React.FC<{
                 key={duration}
                 onClick={() => onTurnDurationChange(duration)}
                 className={cn(
-                  'px-4 py-2 rounded-xl text-sm font-semibold border transition-all duration-200 bg-white/90 shadow-sm',
+                  'px-4 py-2 rounded-xl text-sm font-semibold border transition-all duration-200 bg-card/80 shadow-sm text-foreground',
                   selectedTurnDuration === duration
-                    ? 'border-sky-500 text-sky-600 shadow-sky-100'
-                    : 'border-border text-muted-foreground hover:border-sky-200 hover:text-sky-500',
+                    ? 'border-indigo-500 text-indigo-700 dark:text-indigo-300 shadow-indigo-100/60 dark:shadow-indigo-500/10'
+                    : 'border-border text-muted-foreground hover:border-indigo-200 hover:text-indigo-600 dark:hover:border-indigo-500/40 dark:hover:text-indigo-300',
                 )}
               >
                 ⏱️ {duration}s
               </button>
             ))}
           </div>
-          <p className="text-xs text-muted-foreground mt-2">Shorter clocks keep gameplay snappy, longer timers give strategists more room.</p>
+          <p className="text-xs text-muted-foreground mt-2">Shorter clocks keep gameplay snappy.</p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {canResume && resumeGameId && onResume && (
-          <button className="game-button flex flex-col items-center justify-center py-6 bg-gradient-to-r from-amber-100 to-amber-200 text-amber-800 border-amber-200" onClick={onResume}>
-            <span className="text-3xl mb-2">🔁</span>
-            <span className="text-xl font-bold">Resume Game #{resumeGameId.toString()}</span>
-            <span className="text-xs text-muted-foreground mt-1">Jump back into your last table</span>
-          </button>
-        )}
         {createOptions.map((count) => (
           <button
             key={count}
             onClick={() => onMatch(count, selectedTurnDuration, betAmount)}
             className={cn(
-              'game-button flex flex-col items-center justify-center py-6 bg-white/80',
+              'game-card flex flex-col items-center justify-center py-6 hover:border-indigo-300 hover:shadow-lg transition text-foreground',
               pendingAction === 'match' && 'opacity-60 cursor-wait',
             )}
             disabled={pendingAction === 'match'}
           >
-            <span className="text-3xl mb-2">{count === 2 ? '🤝' : '🎉'}</span>
-            <span className="text-xl font-bold">Find {count}-Player Match</span>
-            <span className="text-xs text-muted-foreground mt-1">
+            <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{count}-player</span>
+            <span className="text-xl font-black mt-1">Find match</span>
+            <span className="text-xs text-muted-foreground mt-2">
               Stake {betAmount || '0'} ETH · ⏱️ {selectedTurnDuration}s turns
             </span>
           </button>
@@ -154,15 +185,32 @@ const GameLobby: React.FC<{
 
       <div className="border-t border-border/40 pt-6 space-y-4">
         <h3 className="text-lg font-semibold">Open Lobbies</h3>
+
         {isLoading ? (
           <div className="text-muted-foreground text-sm">Fetching available games…</div>
-        ) : availableGames.length === 0 ? (
-          <div className="text-muted-foreground text-sm">
-            No public lobbies right now. Create one to get started!
-          </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {availableGames.map((lobby) => {
+          <>
+            {canResume && resumeGameId && onResume && (
+              <button
+                className={cn(
+                  'game-card border-2 border-indigo-500/30 bg-gradient-to-r from-indigo-600 to-violet-600 text-white',
+                  'flex flex-col items-center justify-center py-5 sm:py-4 space-y-1 hover:opacity-95 transition',
+                )}
+                onClick={onResume}
+              >
+                <span className="text-2xl">🔁</span>
+                <span className="text-base sm:text-lg font-black">Resume Game #{resumeGameId.toString()}</span>
+                <span className="text-xs text-white/80 font-semibold">Jump back into your last table</span>
+              </button>
+            )}
+
+            {availableGames.length === 0 ? (
+              <div className="text-muted-foreground text-sm">
+                No public lobbies right now. Create one to get started!
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {availableGames.map((lobby) => {
               const alreadyJoined = lobby.players.some(
                 (player) => currentAccount && player.address.toLowerCase() === currentAccount.toLowerCase(),
               );
@@ -174,7 +222,7 @@ const GameLobby: React.FC<{
                 <button
                   key={lobby.gameId.toString()}
                   className={cn(
-                    'game-button border-dashed border-2 flex flex-col items-center justify-center py-4 space-y-2',
+                    'game-card border-dashed border-2 flex flex-col items-center justify-center py-4 space-y-2 w-full text-foreground hover:border-indigo-300 hover:shadow-md transition',
                     (pendingAction === 'join' && !canEnter) && 'opacity-60 cursor-wait',
                     !canEnter && alreadyJoined && 'opacity-60 cursor-not-allowed',
                     !alreadyJoined && isFull && 'opacity-60 cursor-not-allowed',
@@ -214,7 +262,7 @@ const GameLobby: React.FC<{
                 <span className="text-xs text-muted-foreground">
                   {lobby.players.length}/{lobby.maxPlayers} players · ⏱️ {lobby.turnDuration}s · Wager {wager}
                 </span>
-                <span className="text-xs text-emerald-600 font-semibold">Prize Pool: {pot}</span>
+                <span className="text-xs text-indigo-600 dark:text-indigo-300 font-semibold">Prize Pool: {pot}</span>
                   <span className="text-base font-semibold">
                     {alreadyJoined
                       ? canEnter
@@ -227,7 +275,9 @@ const GameLobby: React.FC<{
                 </button>
               );
             })}
-          </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </LobbyCard>
@@ -236,11 +286,20 @@ const GameLobby: React.FC<{
 
 export const Game: React.FC = () => {
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [betAmount, setBetAmount] = useState('0.05');
-  const [turnDurationSelection, setTurnDurationSelection] = useState(30);
+  const [betAmount, setBetAmount] = useState('0.01');
+  const [turnDurationSelection, setTurnDurationSelection] = useState(120);
+  const [recentMovedPieceId, setRecentMovedPieceId] = useState<string | null>(null);
+  const recentMoveKeyRef = useRef<string | null>(null);
+  const autoMoveKeyRef = useRef<string | null>(null);
+  const { toast } = useToast();
+  const { theme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const { gameId: routeGameIdParam } = useParams<{ gameId?: string }>();
+
+  // Guard: when leaving a game (especially after finishing), prevent the route-param effect
+  // from immediately re-selecting the same game before navigation completes.
+  const leavingGameRef = useRef(false);
 
   const {
     account,
@@ -250,6 +309,7 @@ export const Game: React.FC = () => {
     selectGame,
     lastKnownGameId,
     resumeLastGame,
+    clearResumableGame,
     gameState,
     isGameLoading,
     turnTimer,
@@ -262,8 +322,10 @@ export const Game: React.FC = () => {
     matchGame,
     rollDice,
     movePiece,
-    forcePass,
     resign,
+    cancelGame,
+    withdraw,
+    withdrawableBalance,
   } = useGameLogic();
 
   const pendingLabel = pendingAction ?? null;
@@ -272,10 +334,35 @@ export const Game: React.FC = () => {
 
   const activePlayers = useMemo(() => gameState?.players ?? [], [gameState]);
 
+  const playersForDisplay = useMemo(() => {
+    const me = account?.toLowerCase() ?? null;
+    return [...activePlayers].sort((a, b) => {
+      const aMe = me && a.address.toLowerCase() === me ? 0 : 1;
+      const bMe = me && b.address.toLowerCase() === me ? 0 : 1;
+      if (aMe !== bMe) return aMe - bMe;
+      return a.playerIndex - b.playerIndex;
+    });
+  }, [account, activePlayers]);
+
   const routeGameId = routeGameIdParam ?? null;
 
+  const lobbyCreator = useMemo(() => {
+    if (!selectedGameId) return null;
+    const lobby = availableGames.find((game) => game.gameId === selectedGameId);
+    return lobby?.creator ?? null;
+  }, [availableGames, selectedGameId]);
+
+  const isLobbyCreator = Boolean(
+    account && lobbyCreator && lobbyCreator.toLowerCase() === account.toLowerCase(),
+  );
+
   useEffect(() => {
-    if (!routeGameId || !account) return;
+    if (leavingGameRef.current) return;
+    if (!routeGameId) return;
+
+    // Only select from the URL when we are actually on a game route.
+    if (!location.pathname.startsWith('/game/')) return;
+
     try {
       const parsed = BigInt(routeGameId);
       if (selectedGameId === null || selectedGameId !== parsed) {
@@ -284,30 +371,40 @@ export const Game: React.FC = () => {
     } catch {
       navigate('/', { replace: true });
     }
-  }, [account, navigate, routeGameId, selectGame, selectedGameId]);
+  }, [location.pathname, navigate, routeGameId, selectGame, selectedGameId]);
 
   useEffect(() => {
     const onGameRoute = location.pathname.startsWith('/game');
-    if (!account && (routeGameId || onGameRoute)) {
-      selectGame(null);
+
+    // If someone hits /game with no id, send them to the lobby.
+    if (selectedGameId === null && onGameRoute && !routeGameId) {
       navigate('/lobby', { replace: true });
       return;
     }
-    if (selectedGameId === null && onGameRoute) {
-      navigate('/lobby', { replace: true });
-      return;
-    }
+
+    // Keep the URL in sync once we have an active selection + a connected wallet.
     if (selectedGameId !== null && account) {
       const expected = selectedGameId.toString();
       if (routeGameId !== expected) {
         navigate(`/game/${expected}`, { replace: true });
       }
     }
-  }, [account, location.pathname, navigate, routeGameId, selectedGameId, selectGame]);
+  }, [account, location.pathname, navigate, routeGameId, selectedGameId]);
 
-  const handleMatchRequest = async (count: number, duration: number) => {
+  const showSingleGameError = () => {
+    if (!lastKnownGameId) return false;
+    toast({
+      title: 'Already in a game',
+      description: `You can only be in one game at a time. Resume Game #${lastKnownGameId.toString()} (or finish it) before creating/joining another.`,
+      variant: 'destructive',
+    });
+    return true;
+  };
+
+  const handleMatchRequest = async (count: number, duration: number, bet: string) => {
+    if (showSingleGameError()) return;
     try {
-      await matchGame(count, duration, betAmount);
+      await matchGame(count, duration, bet);
       if (soundEnabled) playSound('enter');
     } catch (err) {
       console.error('matchGame failed', err);
@@ -315,6 +412,7 @@ export const Game: React.FC = () => {
   };
 
   const handleJoin = async (gameId: bigint, stake?: bigint) => {
+    if (showSingleGameError()) return;
     try {
       await joinGame(gameId, stake);
       if (soundEnabled) playSound('enter');
@@ -332,7 +430,7 @@ export const Game: React.FC = () => {
     }
   };
 
-  const handlePieceMove = async (pieceId: string) => {
+  const handlePieceMove = useCallback(async (pieceId: string) => {
     if (!validMoves.includes(pieceId)) return;
     try {
       await movePiece(pieceId);
@@ -340,24 +438,30 @@ export const Game: React.FC = () => {
     } catch (err) {
       console.error('movePiece failed', err);
     }
-  };
+  }, [movePiece, soundEnabled, validMoves]);
 
   const handleReturnToLobby = () => {
-    selectGame(null);
+    // Ensure we don't immediately re-select the game from the URL before navigation finishes.
+    leavingGameRef.current = true;
+
+    // Ensure we don't immediately "resume" a finished game and re-show the win modal.
+    clearResumableGame();
+
+    // Navigate first, then clear selection.
+    // (If we clear selection while still on /game/:id, the route-param effect can reselect it.)
     navigate('/lobby', { replace: true });
+    selectGame(null);
+
+    window.setTimeout(() => {
+      leavingGameRef.current = false;
+    }, 800);
   };
 
   const handleEnterExistingGame = (gameId: bigint) => {
     selectGame(gameId);
   };
 
-  const handleForcePass = async () => {
-    try {
-      await forcePass();
-    } catch (err) {
-      console.error('forcePass failed', err);
-    }
-  };
+  // Force-pass UI removed; expired turns are handled via rollDice() once the deadline is reached.
 
   const handleResign = async () => {
     try {
@@ -367,60 +471,209 @@ export const Game: React.FC = () => {
     }
   };
 
+  const handleCancelGame = async () => {
+    try {
+      await cancelGame();
+    } catch (err) {
+      console.error('cancelGame failed', err);
+    }
+  };
+
+  const handleWithdraw = async () => {
+    try {
+      await withdraw();
+    } catch (err) {
+      console.error('withdraw failed', err);
+    }
+  };
+
   const activityItems = useMemo(() => {
     if (!gameState) return [];
+
     const nameLookup = new Map<string, string>();
     gameState.players.forEach((player) => {
       nameLookup.set(player.address.toLowerCase(), player.name);
     });
-    const formatEntry = (entry: ActivityEntryView) => {
-      const actor = nameLookup.get(entry.player.toLowerCase()) ?? shorten(entry.player);
-      switch (entry.kind) {
-        case 'dice':
-          return `${actor} rolled a ${entry.dice ?? '-'}.`;
-        case 'move':
-          return `${actor} moved piece #${(entry.pieceIndex ?? 0) + 1} from ${entry.from ?? '-'} to ${entry.to ?? '-'}${
-            entry.captured ? ' and captured!' : ''
-          }`;
-        case 'turnPassed':
-          return `${actor}'s turn auto-passed.`;
-        case 'turnForfeited':
-          return `${actor} forfeited the turn.`;
-        case 'playerDropped':
-          return `${actor} was dropped due to inactivity.`;
-        case 'playerResigned':
-          return `${actor} resigned.`;
-        case 'playerWon':
-          return `${actor} won the game!`;
-        default:
-          return `${actor} acted.`;
-      }
-    };
 
-    const meaningfulActivity = gameState.activity.filter((entry) => entry.timestamp > 0);
-    return meaningfulActivity.slice(0, 12).map((entry) => ({
-      id: entry.id,
-      message: formatEntry(entry),
-      time: new Date(entry.timestamp).toLocaleTimeString(),
-    }));
+    const actorName = (addr: string) => nameLookup.get(addr.toLowerCase()) ?? shorten(addr);
+
+    // The contract can emit multiple activity rows for a single user action.
+    // For UX we merge common pairs so users don't miss the dice value.
+    const src = gameState.activity.filter((entry) => entry.timestamp > 0);
+    const merged: Array<{ id: string; message: string; time: string }> = [];
+
+    for (let i = 0; i < src.length && merged.length < 12; i += 1) {
+      const entry = src[i];
+      const next = src[i + 1];
+      const actor = actorName(entry.player);
+      const sameActorSameTick =
+        Boolean(next) &&
+        next.player.toLowerCase() === entry.player.toLowerCase() &&
+        next.timestamp === entry.timestamp;
+
+      if (entry.kind === 'turnPassed') {
+        // Pattern A: rollDice + no legal moves => TurnPassed(dice=X) then DiceRoll(dice=X)
+        if (entry.dice !== undefined && next?.kind === 'dice' && sameActorSameTick) {
+          merged.push({
+            id: entry.id,
+            message: `${actor} rolled a ${entry.dice} — no legal moves, turn auto-passed.`,
+            time: new Date(entry.timestamp).toLocaleTimeString(),
+          });
+          i += 1; // skip the dice row
+          continue;
+        }
+
+        // Pattern B: movePiece ends the turn => TurnPassed(dice=0) then Move(...)
+        if (entry.dice === undefined && next?.kind === 'move' && sameActorSameTick) {
+          // Skip the redundant TurnPassed; the Move row already explains the action.
+          continue;
+        }
+
+        // Otherwise it's most likely a deadline miss / forced pass.
+        merged.push({
+          id: entry.id,
+          message: `${actor}'s turn timed out — auto-passed.`,
+          time: new Date(entry.timestamp).toLocaleTimeString(),
+        });
+        continue;
+      }
+
+      if (entry.kind === 'dice') {
+        merged.push({
+          id: entry.id,
+          message: `${actor} rolled a ${entry.dice ?? '-'}.`,
+          time: new Date(entry.timestamp).toLocaleTimeString(),
+        });
+        continue;
+      }
+
+      if (entry.kind === 'move') {
+        const steps = entry.dice;
+        merged.push({
+          id: entry.id,
+          message: `${actor} moved ${steps ?? '?'} step${steps === 1 ? '' : 's'} with piece #${(entry.pieceIndex ?? 0) + 1}${
+            entry.captured ? ' and captured!' : ''
+          }`,
+          time: new Date(entry.timestamp).toLocaleTimeString(),
+        });
+        continue;
+      }
+
+      if (entry.kind === 'turnForfeited') {
+        merged.push({
+          id: entry.id,
+          message: `${actor} forfeited the turn (triple six).`,
+          time: new Date(entry.timestamp).toLocaleTimeString(),
+        });
+        continue;
+      }
+
+      if (entry.kind === 'playerDropped') {
+        merged.push({
+          id: entry.id,
+          message: `${actor} auto-lost after missing 3 turns.`,
+          time: new Date(entry.timestamp).toLocaleTimeString(),
+        });
+        continue;
+      }
+
+      if (entry.kind === 'playerResigned') {
+        merged.push({
+          id: entry.id,
+          message: `${actor} resigned.`,
+          time: new Date(entry.timestamp).toLocaleTimeString(),
+        });
+        continue;
+      }
+
+      if (entry.kind === 'playerWon') {
+        merged.push({
+          id: entry.id,
+          message: `${actor} won the game!`,
+          time: new Date(entry.timestamp).toLocaleTimeString(),
+        });
+        continue;
+      }
+
+      merged.push({
+        id: entry.id,
+        message: `${actor} acted.`,
+        time: new Date(entry.timestamp).toLocaleTimeString(),
+      });
+    }
+
+    return merged;
   }, [gameState]);
 
+  useEffect(() => {
+    if (!gameState || !gameState.gameId) return;
+
+    const move = gameState.activity.find((entry) => entry.kind === 'move');
+    if (!move || move.timestamp === 0 || move.pieceIndex === undefined) return;
+
+    const key = `${gameState.gameId.toString()}:${move.timestamp}:${move.player.toLowerCase()}:${move.pieceIndex}`;
+    if (recentMoveKeyRef.current === key) return;
+    recentMoveKeyRef.current = key;
+
+    const player = gameState.players.find(
+      (p) => p.address.toLowerCase() === move.player.toLowerCase(),
+    );
+    if (!player) return;
+
+    const pieceId = `${player.color}-${move.pieceIndex}`;
+    setRecentMovedPieceId(pieceId);
+
+    const t = window.setTimeout(() => {
+      setRecentMovedPieceId((current) => (current === pieceId ? null : current));
+    }, 900);
+
+    return () => window.clearTimeout(t);
+  }, [gameState]);
+
+  // Normal: only the active player can roll.
+  // If the turn timer expires, anyone can call rollDice() to advance the game (auto-pass).
+  const isTurnExpired = Boolean(gameState?.turnDeadline !== null && turnTimer === 0);
+
+  // Normal: only the active player can roll.
+  // If the turn timer expires, anyone can call rollDice() to advance the game.
+  // IMPORTANT: this must work even if the player already rolled but didn't move.
   const canRoll =
     gameState?.gameStatus === 'playing' &&
-    gameState.diceValue === null &&
-    isPlayerTurn &&
-    pendingAction !== 'roll';
-
-  const canForcePass =
-    gameState?.gameStatus === 'playing' &&
-    !isPlayerTurn &&
-    gameState.turnDeadline !== null &&
-    Math.floor(Date.now() / 1000) > gameState.turnDeadline &&
-    pendingAction !== 'forcePass';
+    pendingAction !== 'roll' &&
+    ((isPlayerTurn && gameState.diceValue === null) || isTurnExpired);
 
   const showNoMovesBanner = Boolean(
-    isPlayerTurn && gameState?.diceValue !== null && validMoves.length === 0,
+    isPlayerTurn && !isTurnExpired && gameState?.diceValue !== null && validMoves.length === 0,
   );
+
+  useEffect(() => {
+    if (!gameState || !gameState.gameId) return;
+    if (!isPlayerTurn) return;
+    if (isTurnExpired) return;
+    if (pendingAction !== null) return;
+    if (gameState.diceValue === null) return;
+    if (validMoves.length !== 1) return;
+
+    const onlyMove = validMoves[0];
+    const key = `${gameState.gameId.toString()}:${gameState.currentPlayerIndex}:${gameState.diceValue}:${gameState.turnDeadline ?? 0}:${onlyMove}`;
+    if (autoMoveKeyRef.current === key) return;
+    autoMoveKeyRef.current = key;
+
+    const t = window.setTimeout(() => {
+      void handlePieceMove(onlyMove);
+    }, 450);
+
+    return () => window.clearTimeout(t);
+  }, [gameState, handlePieceMove, isPlayerTurn, isTurnExpired, pendingAction, validMoves]);
+
+  const myPlayer = useMemo(() => {
+    if (!gameState || !account) return null;
+    return (
+      gameState.players.find((player) => player.address.toLowerCase() === account.toLowerCase()) ?? null
+    );
+  }, [account, gameState]);
+
+  const isMeInactive = Boolean(gameState?.gameStatus === 'playing' && myPlayer && !myPlayer.isActive);
 
   let body: React.ReactNode;
 
@@ -430,6 +683,7 @@ export const Game: React.FC = () => {
         <LobbyCard
           title="Wrong Network"
           description="Switch your wallet to the Sepolia network to continue playing."
+          showBrand={false}
         >
           <div className="space-y-4">
             <div className="text-sm text-muted-foreground">
@@ -442,28 +696,13 @@ export const Game: React.FC = () => {
   } else if (!account) {
     body = (
       <div className="flex flex-1 items-center justify-center">
-        <LobbyCard title="Welcome to Cartoon Ludo Blast" description="Connect your wallet to enter the arena.">
+        <LobbyCard
+          title="Welcome"
+          description="Connect your wallet to enter the arena."
+          showBrand={false}
+        >
           <div className="flex justify-center">
-            <div className="flex items-center gap-2 flex-wrap">
-              <Link to="/" className="game-button text-sm px-4 py-2 bg-white/20 text-white border-white/40">
-                🏠 Home
-              </Link>
-              <Link
-                to="/lobby"
-                className={cn(
-                  'game-button text-sm px-4 py-2',
-                  location.pathname === '/lobby' && 'bg-white text-[hsl(var(--primary))]'
-                )}
-                onClick={() => {
-                  if (selectedGameId !== null) {
-                    selectGame(null);
-                  }
-                }}
-              >
-                🎮 Lobby
-              </Link>
-              <WalletConnectButton />
-            </div>
+            <WalletConnectButton />
           </div>
         </LobbyCard>
       </div>
@@ -509,9 +748,10 @@ export const Game: React.FC = () => {
               ? 'Almost ready! The game will start as soon as all seats are filled.'
               : 'Waiting for all players to join before the contract auto-starts the match.'
           }
+          showBrand={false}
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {activePlayers.map((player) => (
+            {playersForDisplay.map((player) => (
               <div
                 key={player.id}
                 className={cn(
@@ -533,9 +773,21 @@ export const Game: React.FC = () => {
               </div>
             ))}
           </div>
-          <button className="game-button" onClick={handleReturnToLobby}>
-            ⬅️ Back to lobby
-          </button>
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            <button className="game-button" onClick={handleReturnToLobby}>
+              ⬅️ Back to lobby
+            </button>
+            {isLobbyCreator && (
+              <Button
+                variant="destructive"
+                disabled={pendingAction === 'cancel'}
+                onClick={() => void handleCancelGame()}
+                className="rounded-lg"
+              >
+                ✋ Cancel Lobby
+              </Button>
+            )}
+          </div>
         </LobbyCard>
       </div>
     );
@@ -549,13 +801,41 @@ export const Game: React.FC = () => {
         />
       </div>
     );
+  } else if (isMeInactive) {
+    body = (
+      <div className="flex flex-1 items-center justify-center">
+        <LobbyCard
+          title={`You’re out of this game`}
+          description="The contract marked your seat inactive after missed turn deadlines."
+          showBrand={false}
+        >
+          <div className="space-y-4">
+            <div className="game-card text-left">
+              <p className="text-sm font-semibold">What happened</p>
+              <p className="text-sm text-muted-foreground mt-2">
+                You missed too many turn timers (on Sepolia, transactions can confirm slowly). Your seat was dropped,
+                so you can’t roll/move anymore in this lobby.
+              </p>
+              {myPlayer && (
+                <p className="text-sm text-amber-700 font-semibold mt-3">
+                  Missed turns: {myPlayer.missedDeadlines}/3
+                </p>
+              )}
+            </div>
+            <button className="game-button" onClick={handleReturnToLobby}>
+              ⬅️ Back to lobby
+            </button>
+          </div>
+        </LobbyCard>
+      </div>
+    );
   } else {
     body = (
       <div className="flex-1">
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 max-w-7xl mx-auto">
-          <div className="xl:col-span-2 space-y-4">
+          <div className="xl:col-span-3 space-y-4">
             <h2 className="text-lg font-bold text-center text-shadow">Players</h2>
-            {activePlayers.slice(0, 2).map((player) => {
+            {playersForDisplay.map((player) => {
               const isCurrentTurn =
                 gameState.gameStatus === 'playing' && player.playerIndex === gameState.currentPlayerIndex;
               return (
@@ -565,63 +845,49 @@ export const Game: React.FC = () => {
                   isCurrentTurn={isCurrentTurn}
                   timer={isCurrentTurn ? turnTimer : undefined}
                   turnDuration={gameState.turnDuration}
+                  isMe={Boolean(account && player.address.toLowerCase() === account.toLowerCase())}
                 />
               );
             })}
           </div>
 
-          <div className="xl:col-span-8 flex flex-col items-center space-y-6">
+          <div className="xl:col-span-7 flex flex-col items-center space-y-6">
             <GameMessage
               message={gameState.gameMessage}
-              type={isPlayerTurn && canRoll ? 'success' : 'info'}
+              type={isTurnExpired ? 'warning' : isPlayerTurn && canRoll ? 'success' : 'info'}
             />
-            <GameBoard gameState={gameState} onPieceClick={handlePieceMove} validMoves={validMoves} />
+            <GameBoard
+              gameState={gameState}
+              onPieceClick={handlePieceMove}
+              validMoves={validMoves}
+              animatedPieceId={recentMovedPieceId}
+            />
           </div>
 
           <div className="xl:col-span-2 space-y-4">
-            <h2 className="text-lg font-bold text-center text-shadow">Players</h2>
-            {activePlayers.slice(2, 4).map((player) => {
-              const isCurrentTurn =
-                gameState.gameStatus === 'playing' && player.playerIndex === gameState.currentPlayerIndex;
-              return (
-                <PlayerIndicator
-                  key={player.id}
-                  player={player}
-                  isCurrentTurn={isCurrentTurn}
-                  timer={isCurrentTurn ? turnTimer : undefined}
-                  turnDuration={gameState.turnDuration}
-                />
-              );
-            })}
-
-            <div className="mt-6">
+            <div>
               <h3 className="text-lg font-bold text-center text-shadow mb-4">Dice</h3>
               <Dice
                 value={gameState.diceValue}
                 isRolling={pendingAction === 'roll'}
                 onRoll={handleRollDice}
                 disabled={!canRoll}
+                label={isTurnExpired ? 'Advance turn' : 'Roll'}
               />
               {!isPlayerTurn && (
                 <p className="text-xs text-center text-muted-foreground mt-2">Waiting for active player…</p>
               )}
-              {canForcePass && (
-                <div className="mt-3 flex justify-center">
-                  <button
-                    className="game-button text-sm px-4 py-2 bg-amber-500 text-white"
-                    onClick={handleForcePass}
-                    disabled={pendingAction === 'forcePass'}
-                  >
-                    ⏭ Force Pass
-                  </button>
-                </div>
+              {isTurnExpired && (
+                <p className="text-xs text-center text-muted-foreground mt-2">
+                  Turn expired — click “Advance turn” to keep the game moving.
+                </p>
               )}
             </div>
 
             {gameState && (
               <div className="game-card text-center">
                 <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Prize Pool</p>
-                <p className="text-2xl font-black text-emerald-600 mt-1">{prizeDisplay ?? '0'} ETH</p>
+                <p className="text-2xl font-black text-indigo-600 mt-1">{prizeDisplay ?? '0'} ETH</p>
                 <p className="text-xs text-muted-foreground">Stake per player: {betDisplay ?? '0'} ETH</p>
               </div>
             )}
@@ -630,7 +896,15 @@ export const Game: React.FC = () => {
               {showNoMovesBanner && (
                 <div className="game-card text-center">
                   <p className="text-sm font-bold text-warning">⚠️ No legal moves available</p>
-                  <p className="text-xs text-muted-foreground mt-1">Turn will auto-pass after the contract update.</p>
+                  <p className="text-xs text-muted-foreground mt-1">No legal moves — the contract auto-passes your turn.</p>
+                </div>
+              )}
+              {isTurnExpired && (
+                <div className="game-card text-center">
+                  <p className="text-sm font-bold text-warning">⏳ Turn expired</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Anyone can click “Advance turn” to continue.
+                  </p>
                 </div>
               )}
               {validMoves.length > 0 && (
@@ -673,69 +947,133 @@ export const Game: React.FC = () => {
     );
   }
 
-  const headerSubtitle = useMemo(() => {
-    if (isWrongNetwork) return 'Switch to the Sepolia network to keep playing.';
-    if (!account) return 'Connect your wallet to start or join a lobby.';
-    if (selectedGameId === null) return 'Create a new lobby or join an existing one.';
-    if (isGameLoading || !gameState) return `Loading game #${selectedGameId.toString()}…`;
-    return gameState.gameMessage;
-  }, [account, gameState, isGameLoading, isWrongNetwork, selectedGameId]);
+  // Header copy was removed; guidance now lives in the lobby/game body.
 
   const showLobbyButton = selectedGameId !== null;
   const showResignButton = Boolean(isPlayerSeated && gameState?.gameStatus === 'playing');
+  const showCancelButton = Boolean(
+    isLobbyCreator && (gameState?.gameStatus === 'waiting' || gameState?.gameStatus === 'ready'),
+  );
+  const showWithdrawPanel = Boolean(account);
+
+  const headerRight = (
+    <>
+      <WalletConnectButton />
+      <ThemeToggleIconButton className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-background/80" />
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="icon" className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-background/80">
+            <MoreVertical className="h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-72">
+          <DropdownMenuLabel>Menu</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault();
+              setSoundEnabled((prev) => !prev);
+            }}
+            className="gap-2"
+          >
+            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            {soundEnabled ? 'Sound: On' : 'Sound: Off'}
+          </DropdownMenuItem>
+
+          {showWithdrawPanel && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs">Pending withdrawals</DropdownMenuLabel>
+              <DropdownMenuItem disabled className="justify-between">
+                <span className="text-sm">Balance</span>
+                <span className="text-sm font-semibold">{formatEther(withdrawableBalance)} ETH</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={pendingAction === 'withdraw' || withdrawableBalance === 0n}
+                onSelect={(event) => {
+                  event.preventDefault();
+                  void handleWithdraw();
+                }}
+                className="gap-2"
+              >
+                Withdraw now
+                <span className="ml-auto text-xs text-muted-foreground">to your wallet</span>
+              </DropdownMenuItem>
+            </>
+          )}
+
+          {(showCancelButton || showResignButton || showLobbyButton) && <DropdownMenuSeparator />}
+
+          {showLobbyButton && (
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault();
+                handleReturnToLobby();
+              }}
+              className="gap-2"
+            >
+              ⬅️ Back to Lobby
+            </DropdownMenuItem>
+          )}
+
+          {showCancelButton && (
+            <DropdownMenuItem
+              disabled={pendingAction === 'cancel'}
+              onSelect={(event) => {
+                event.preventDefault();
+                void handleCancelGame();
+              }}
+              className="gap-2"
+            >
+              ✋ Cancel Lobby
+            </DropdownMenuItem>
+          )}
+
+          {showResignButton && (
+            <DropdownMenuItem
+              disabled={pendingAction === 'resign'}
+              onSelect={(event) => {
+                event.preventDefault();
+                void handleResign();
+              }}
+              className="gap-2"
+            >
+              🏳️ Resign
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
 
   return (
-    <div className="min-h-screen p-4 cartoon-stage flex flex-col">
-      <div className="max-w-7xl w-full mx-auto mb-6">
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
-          <div className="text-center sm:text-left">
-            {selectedGameId !== null && (
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                Game #{selectedGameId.toString()}
-              </p>
-            )}
-            <h1 className="text-3xl font-bold text-shadow">LUDO</h1>
-            <p className="text-muted-foreground font-medium">{headerSubtitle}</p>
-            {gameState && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <span className="px-3 py-1 rounded-full bg-white/20 text-white text-xs font-semibold shadow">
-                  Stake: {betDisplay ?? '0'} ETH / player
-                </span>
-                <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 text-xs font-semibold border border-emerald-200 shadow-inner">
-                  Prize Pool: {prizeDisplay ?? '0'} ETH
-                </span>
-              </div>
-            )}
+    <div className="min-h-screen cartoon-stage flex flex-col">
+      <SiteHeader right={headerRight} />
+
+      <div className="flex-1 flex flex-col px-4 sm:px-6 py-6">
+        {selectedGameId !== null && gameState && gameState.betAmount > 0n ? (
+          <div className="max-w-7xl mx-auto w-full mb-5 flex flex-wrap gap-2">
+            <span className="px-3 py-1 rounded-full bg-card/80 text-foreground text-xs font-semibold border border-border shadow-sm">
+              Game #{selectedGameId.toString()}
+            </span>
+            <span className="px-3 py-1 rounded-full bg-card/80 text-foreground text-xs font-semibold border border-border shadow-sm">
+              Stake: {betDisplay ?? '0'} ETH / player
+            </span>
+            <span className="px-3 py-1 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200 text-xs font-semibold border border-indigo-200 dark:border-indigo-500/30 shadow-sm">
+              Prize Pool: {prizeDisplay ?? '0'} ETH
+            </span>
           </div>
-          <div className="flex items-center gap-3 flex-wrap justify-center">
-            <WalletConnectButton />
-            <button
-              onClick={() => setSoundEnabled((prev) => !prev)}
-              className={cn(
-                'game-button text-sm px-4 py-2',
-                soundEnabled ? 'success' : 'bg-muted text-muted-foreground',
-              )}
-            >
-              {soundEnabled ? '🔊 Sound On' : '🔇 Sound Off'}
-            </button>
-            {showResignButton && (
-              <button
-                className="game-button text-sm px-4 py-2 bg-destructive text-white"
-                onClick={handleResign}
-                disabled={pendingAction === 'resign'}
-              >
-                🏳️ Resign
-              </button>
-            )}
-            {showLobbyButton && (
-              <button className="game-button text-sm px-4 py-2" onClick={handleReturnToLobby}>
-                ⬅️ Lobby
-              </button>
-            )}
+        ) : selectedGameId !== null ? (
+          <div className="max-w-7xl mx-auto w-full mb-5">
+            <span className="px-3 py-1 rounded-full bg-card/80 text-foreground text-xs font-semibold border border-border shadow-sm">
+              Game #{selectedGameId.toString()}
+            </span>
           </div>
-        </div>
+        ) : null}
+
+        <div className="flex-1 flex flex-col">{body}</div>
       </div>
-      <div className="flex-1 flex flex-col">{body}</div>
     </div>
   );
 };

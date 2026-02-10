@@ -6,12 +6,12 @@ import {
   decodeEventLog,
   getAddress,
   parseEther,
+  parseGwei,
   zeroAddress,
 } from 'viem';
 import {
   useAccount,
   usePublicClient,
-  useWatchContractEvent,
   useWriteContract,
 } from 'wagmi';
 
@@ -33,13 +33,22 @@ import {
 import { getBoardPosition, getHomeColumnPosition } from '@/utils/boardPositions';
 
 const DICE_WAIT_TIMER = 30;
-const LEGAL_MOVES_CACHE_TTL_MS = 3_000;
+const LEGAL_MOVES_CACHE_TTL_MS = 15_000;
 const LOBBY_PAGE_SIZE = 12n;
 const MAX_OPEN_LOBBIES = 48;
 const ACTIVITY_HISTORY_COUNT = 20;
 const LAST_GAME_STORAGE_KEY = 'ludo:lastGameId';
 
-type PendingAction = 'create' | 'join' | 'match' | 'roll' | 'move' | 'forcePass' | 'resign' | null;
+type PendingAction =
+  | 'create'
+  | 'join'
+  | 'match'
+  | 'roll'
+  | 'move'
+  | 'resign'
+  | 'cancel'
+  | 'withdraw'
+  | null;
 
 type LobbyStatus = 'waiting' | 'ready' | 'playing' | 'finished';
 
@@ -75,6 +84,7 @@ interface UseGameLogicReturn {
   selectGame: (gameId: bigint | null) => void;
   lastKnownGameId: bigint | null;
   resumeLastGame: () => void;
+  clearResumableGame: () => void;
   gameState: GameState | null;
   isGameLoading: boolean;
   turnTimer: number;
@@ -87,8 +97,10 @@ interface UseGameLogicReturn {
   matchGame: (maxPlayers: number, turnDuration: number, betAmountEth: string) => Promise<void>;
   rollDice: () => Promise<void>;
   movePiece: (pieceId: string) => Promise<void>;
-  forcePass: () => Promise<void>;
   resign: () => Promise<void>;
+  cancelGame: () => Promise<void>;
+  withdraw: () => Promise<void>;
+  withdrawableBalance: bigint;
   refetchGameState: () => Promise<void>;
 }
 
@@ -159,7 +171,10 @@ const playerColorFromEnum = (value: number): PlayerColor => {
 const parseError = (error: unknown): string => {
   if (error instanceof BaseError) {
     try {
-      const decoded = decodeErrorResult({ abi: ludoAbi, data: (error as BaseError).shortMessageData ?? error.data ?? '0x' });
+      const decoded = decodeErrorResult({
+        abi: ludoAbi,
+        data: (error as BaseError).shortMessageData ?? error.data ?? '0x',
+      });
       if (decoded?.errorName) {
         return decoded.errorName;
       }
@@ -172,6 +187,123 @@ const parseError = (error: unknown): string => {
     return error.message;
   }
   return 'Unknown error';
+};
+
+type DecodedContractEvent = {
+  eventName: string;
+  args: Record<string, unknown>;
+};
+
+const decodeReceiptEvents = (receipt: { logs?: Array<{ data: `0x${string}`; topics: `0x${string}`[] }> } | null | undefined) => {
+  const logs = receipt?.logs ?? [];
+  const events: DecodedContractEvent[] = [];
+
+  for (const log of logs) {
+    try {
+      const decoded = decodeEventLog({
+        abi: ludoAbi,
+        data: log.data,
+        topics: log.topics,
+      });
+
+      if (decoded?.eventName) {
+        events.push({
+          eventName: decoded.eventName,
+          args: (decoded.args ?? {}) as Record<string, unknown>,
+        });
+      }
+    } catch {
+      // ignore logs that aren't from our ABI
+    }
+  }
+
+  return events;
+};
+
+type FriendlyErrorToast = {
+  title: string;
+  description: string;
+  variant?: 'destructive';
+};
+
+const normaliseErrorName = (value: string) =>
+  value.trim().split('\n')[0].split(':')[0].split('(')[0].trim();
+
+const toFriendlyErrorToast = (rawMessage: string): FriendlyErrorToast | null => {
+  const lowered = rawMessage.toLowerCase();
+  if (
+    lowered.includes('user rejected') ||
+    lowered.includes('rejected the request') ||
+    lowered.includes('denied transaction') ||
+    lowered.includes('cancelled')
+  ) {
+    return {
+      title: 'Cancelled',
+      description: 'Transaction was cancelled in your wallet.',
+    };
+  }
+
+  const errorName = normaliseErrorName(rawMessage);
+
+  switch (errorName) {
+    case 'TurnExpired':
+      return {
+        title: 'Turn expired',
+        description: 'This turn timed out. Click “Advance turn” to keep the game moving.',
+        variant: 'destructive',
+      };
+    case 'NotPlayersTurn':
+    case 'NotPlayersTurnMove':
+      return {
+        title: 'Not your turn',
+        description: 'Wait for your turn, or advance if the timer has expired.',
+        variant: 'destructive',
+      };
+    case 'DiceNotRolled':
+      return {
+        title: 'Roll first',
+        description: 'Roll the dice before moving a piece.',
+        variant: 'destructive',
+      };
+    case 'DiceAlreadyRolled':
+      return {
+        title: 'Already rolled',
+        description: 'You already rolled. Move a piece (or wait if the turn expires).',
+        variant: 'destructive',
+      };
+    case 'NoLegalMoves':
+      return {
+        title: 'No legal moves',
+        description: 'No moves are possible — the contract will auto-pass this turn.',
+        variant: 'destructive',
+      };
+    case 'SpawnRequiresSix':
+      return {
+        title: 'Need a 6',
+        description: 'You need to roll a 6 to bring a piece out of the yard.',
+        variant: 'destructive',
+      };
+    case 'HomeOvershoot':
+      return {
+        title: 'Overshoot',
+        description: 'Exact roll is required to finish. Try another piece or wait for the next turn.',
+        variant: 'destructive',
+      };
+    case 'MoveBlocked':
+      return {
+        title: 'Blocked',
+        description: 'That square is blocked by a stack. Pick a different move.',
+        variant: 'destructive',
+      };
+    case 'PlayerInactive':
+      return {
+        title: 'Player inactive',
+        description: 'You were dropped after missing turns, so you can’t act in this game.',
+        variant: 'destructive',
+      };
+    default:
+      return null;
+  }
 };
 
 const toPlayerId = (address: Address) => address.toLowerCase();
@@ -253,7 +385,7 @@ const mapPiecePosition = (
   };
 };
 
-const buildGameMessage = (state: GameState | null, account?: Address): string => {
+const buildGameMessage = (state: GameState | null, account?: Address, chainOffsetSeconds = 0): string => {
   if (!state) {
     return 'Select a lobby to play Ludo on-chain.';
   }
@@ -288,9 +420,21 @@ const buildGameMessage = (state: GameState | null, account?: Address): string =>
     if (!activePlayer) {
       return 'Awaiting the next turn…';
     }
+
     const isUsersTurn = account
       ? activePlayer.address.toLowerCase() === account.toLowerCase()
       : false;
+
+    const now = Math.floor(Date.now() / 1000) - chainOffsetSeconds;
+    const secondsLeft = state.turnDeadline ? Math.max(0, Math.floor(state.turnDeadline - now)) : null;
+    const isExpired = secondsLeft !== null && secondsLeft <= 0;
+
+    if (isExpired) {
+      const rolledSnippet = state.diceValue !== null ? ` after rolling a ${state.diceValue}` : '';
+      return isUsersTurn
+        ? `Your turn expired${rolledSnippet} — anyone can advance the game.`
+        : `${activePlayer.name}'s turn expired${rolledSnippet} — anyone can advance the game.`;
+    }
 
     if (state.diceValue !== null) {
       return `${activePlayer.name} rolled a ${state.diceValue}. ${
@@ -298,9 +442,7 @@ const buildGameMessage = (state: GameState | null, account?: Address): string =>
       }`;
     }
 
-    const deadlineMessage = state.turnDeadline
-      ? `Turn ends in ${Math.max(0, Math.floor(state.turnDeadline - Date.now() / 1000))}s.`
-      : '';
+    const deadlineMessage = secondsLeft !== null ? `Turn ends in ${secondsLeft}s.` : '';
 
     return `${activePlayer.name}'s turn. ${isUsersTurn ? 'Roll the dice!' : 'Waiting for roll.'} ${deadlineMessage}`.trim();
   }
@@ -326,15 +468,21 @@ export const useGameLogic = (): UseGameLogicReturn => {
   const [turnTimer, setTurnTimer] = useState(DICE_WAIT_TIMER);
   const [validMoves, setValidMoves] = useState<string[]>([]);
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [withdrawableBalance, setWithdrawableBalance] = useState<bigint>(0n);
   const [chainTimeOffset, setChainTimeOffset] = useState(0);
 
   const winnerByGameRef = useRef<Map<string, WinnerRecord>>(new Map());
   const legalMovesCacheRef = useRef<{ key: string; timestamp: number; moves: string[] } | null>(null);
   const refreshTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingReloadRef = useRef<boolean>(false);
+  const hasLoadedLobbiesRef = useRef<boolean>(false);
   const lobbyReloadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSnapshotAtRef = useRef<number>(0);
   const hasLoadedLastGameRef = useRef(false);
+  const winnerToastShownRef = useRef<Set<string>>(new Set());
+  const snapshotFetchInFlightRef = useRef(false);
+  const lastChainSyncAtRef = useRef(0);
+  const lastWithdrawablePollAtRef = useRef(0);
 
   const lastKnownGameId = useMemo(() => storedGameRef?.id ?? null, [storedGameRef]);
 
@@ -400,8 +548,23 @@ export const useGameLogic = (): UseGameLogicReturn => {
   const refreshGameSnapshot = useCallback(
     async (gameId: bigint) => {
       if (!publicClient || !effectiveAddress) return;
-      setIsHydratingGame(true);
+      if (snapshotFetchInFlightRef.current) return;
+
+      snapshotFetchInFlightRef.current = true;
+
+      const shouldShowLoader = gameState === null;
+      if (shouldShowLoader) {
+        setIsHydratingGame(true);
+      }
+
       try {
+        const shouldSyncChainTime =
+          lastChainSyncAtRef.current === 0 || Date.now() - lastChainSyncAtRef.current > 30_000;
+
+        const latestBlockPromise: Promise<{ timestamp: bigint } | null> = shouldSyncChainTime
+          ? (publicClient.getBlock({ chainId: TARGET_CHAIN_ID }) as Promise<{ timestamp: bigint }> )
+          : Promise.resolve(null);
+
         const [snapshotRaw, activityRaw, latestBlock] = await Promise.all([
           publicClient.readContract({
             address: LUDO_CONTRACT_ADDRESS,
@@ -430,7 +593,7 @@ export const useGameLogic = (): UseGameLogicReturn => {
               at: bigint;
             }>
           >,
-          publicClient.getBlock({ chainId: TARGET_CHAIN_ID }),
+          latestBlockPromise,
         ]);
 
         const players: Player[] = snapshotRaw.players.map((playerState, index) => {
@@ -501,24 +664,53 @@ export const useGameLogic = (): UseGameLogicReturn => {
           : null;
 
         if (!winnerPlayer) {
-          const winEntry = filteredActivity.find((entry) => entry.kind === 'playerWon');
-          if (winEntry) {
-            winnerPlayer =
-              players.find((player) => player.address.toLowerCase() === winEntry.player.toLowerCase()) ?? null;
-            if (winnerPlayer) {
-              winnerByGameRef.current.set(gameId.toString(), { winner: winnerPlayer.address, timestamp: Date.now() });
-              gameStatus = 'finished';
+          // Prefer contract source-of-truth when the game is finished.
+          if (gameStatus === 'finished') {
+            try {
+              const winnerAddr = (await publicClient.readContract({
+                address: LUDO_CONTRACT_ADDRESS,
+                abi: ludoAbi,
+                functionName: 'gameWinner',
+                args: [gameId],
+                chainId: TARGET_CHAIN_ID,
+              })) as Address;
+
+              if (winnerAddr && winnerAddr !== zeroAddress) {
+                winnerPlayer =
+                  players.find((player) => player.address.toLowerCase() === winnerAddr.toLowerCase()) ?? null;
+                if (winnerPlayer) {
+                  winnerByGameRef.current.set(gameId.toString(), { winner: winnerPlayer.address, timestamp: Date.now() });
+                }
+              }
+            } catch (error) {
+              console.warn('Failed to read gameWinner', error);
+            }
+          }
+
+          // Fallback: infer winner from recent activity.
+          if (!winnerPlayer) {
+            const winEntry = filteredActivity.find((entry) => entry.kind === 'playerWon');
+            if (winEntry) {
+              winnerPlayer =
+                players.find((player) => player.address.toLowerCase() === winEntry.player.toLowerCase()) ?? null;
+              if (winnerPlayer) {
+                winnerByGameRef.current.set(gameId.toString(), { winner: winnerPlayer.address, timestamp: Date.now() });
+                gameStatus = 'finished';
+              }
             }
           }
         } else {
           gameStatus = 'finished';
         }
 
+        let computedOffset = chainTimeOffset;
         if (latestBlock?.timestamp !== undefined) {
           const chainTimestamp = Number(latestBlock.timestamp ?? 0n);
           if (chainTimestamp > 0) {
             const nowSeconds = Math.floor(Date.now() / 1000);
-            setChainTimeOffset(nowSeconds - chainTimestamp);
+            computedOffset = nowSeconds - chainTimestamp;
+            setChainTimeOffset(computedOffset);
+            lastChainSyncAtRef.current = Date.now();
           }
         }
 
@@ -551,7 +743,7 @@ export const useGameLogic = (): UseGameLogicReturn => {
           activity: filteredActivity,
         };
 
-        state.gameMessage = buildGameMessage(state, effectiveAddress);
+        state.gameMessage = buildGameMessage(state, effectiveAddress, computedOffset);
         setGameState(state);
         lastSnapshotAtRef.current = Date.now();
 
@@ -589,16 +781,23 @@ export const useGameLogic = (): UseGameLogicReturn => {
           setSelectedGameId(null);
         }
       } finally {
-        setIsHydratingGame(false);
+        snapshotFetchInFlightRef.current = false;
+        if (shouldShowLoader) {
+          setIsHydratingGame(false);
+        }
       }
     },
-    [clearStoredGameRef, effectiveAddress, pendingAction, persistLastGameRef, publicClient, storedGameRef, toast],
+    [clearStoredGameRef, effectiveAddress, gameState, pendingAction, persistLastGameRef, publicClient, storedGameRef, toast, chainTimeOffset],
   );
 
   const reloadLobbies = useCallback(async () => {
     if (!publicClient || pendingReloadRef.current) return;
     pendingReloadRef.current = true;
-    setIsLoadingLobbies(true);
+
+    // Avoid UI "blinking" on each poll: only show the loader on the very first lobby load.
+    const shouldShowLoader = !hasLoadedLobbiesRef.current;
+    if (shouldShowLoader) setIsLoadingLobbies(true);
+
     try {
       const aggregated: LobbySummary[] = [];
       let cursor = 0n;
@@ -646,6 +845,8 @@ export const useGameLogic = (): UseGameLogicReturn => {
           .sort((a, b) => (a.gameId < b.gameId ? 1 : -1))
           .slice(0, MAX_OPEN_LOBBIES),
       );
+
+      hasLoadedLobbiesRef.current = true;
     } catch (error) {
       console.error('Failed to load lobbies', error);
       toast({
@@ -654,7 +855,7 @@ export const useGameLogic = (): UseGameLogicReturn => {
         variant: 'destructive',
       });
     } finally {
-      setIsLoadingLobbies(false);
+      if (shouldShowLoader) setIsLoadingLobbies(false);
       pendingReloadRef.current = false;
     }
   }, [publicClient, toast]);
@@ -715,6 +916,13 @@ export const useGameLogic = (): UseGameLogicReturn => {
       return;
     }
 
+    // Prevent stale cached highlights after the turn expires.
+    if (gameState.turnDeadline && turnTimer === 0) {
+      setValidMoves([]);
+      legalMovesCacheRef.current = null;
+      return;
+    }
+
     if (gameState.gameStatus !== 'playing' || gameState.diceValue === null) {
       setValidMoves([]);
       legalMovesCacheRef.current = null;
@@ -728,7 +936,7 @@ export const useGameLogic = (): UseGameLogicReturn => {
       return;
     }
 
-    const cacheKey = `${selectedGameId}-${gameState.gameStatus}-${gameState.diceValue}-${gameState.currentPlayerIndex}-${effectiveAddress}`;
+    const cacheKey = `${selectedGameId}-${gameState.gameStatus}-${gameState.diceValue}-${gameState.currentPlayerIndex}-${gameState.turnDeadline ?? 0}-${effectiveAddress}`;
     const now = Date.now();
     if (
       legalMovesCacheRef.current &&
@@ -780,7 +988,27 @@ export const useGameLogic = (): UseGameLogicReturn => {
     isWrongNetwork,
     publicClient,
     selectedGameId,
+    turnTimer,
   ]);
+
+  const refreshWithdrawable = useCallback(async () => {
+    if (!publicClient || !effectiveAddress) {
+      setWithdrawableBalance(0n);
+      return;
+    }
+    try {
+      const amount = await publicClient.readContract({
+        address: LUDO_CONTRACT_ADDRESS,
+        abi: ludoAbi,
+        functionName: 'pendingWithdrawals',
+        args: [effectiveAddress],
+      });
+      setWithdrawableBalance((amount as bigint) ?? 0n);
+    } catch (error) {
+      console.warn('Failed to load pendingWithdrawals', error);
+      setWithdrawableBalance(0n);
+    }
+  }, [effectiveAddress, publicClient]);
 
   const refetchGameState = useCallback(async () => {
     if (selectedGameId !== null) {
@@ -801,8 +1029,9 @@ export const useGameLogic = (): UseGameLogicReturn => {
           | { functionName: 'matchGame'; args: [bigint, bigint, bigint] }
           | { functionName: 'rollDice'; args: [bigint] }
           | { functionName: 'movePiece'; args: [bigint, bigint] }
-          | { functionName: 'forcePass'; args: [bigint] }
           | { functionName: 'resign'; args: [bigint] }
+          | { functionName: 'cancelGame'; args: [bigint] }
+          | { functionName: 'withdraw'; args: [] }
         ) & { value?: bigint },
       successMessage: string,
       options?: SendTransactionOptions,
@@ -828,12 +1057,80 @@ export const useGameLogic = (): UseGameLogicReturn => {
 
       setPendingAction(action);
       try {
+        // Some wallets (esp. embedded) may under-estimate gas/fees for contract calls.
+        // We estimate + add a big safety buffer (higher gas limit does NOT increase cost; only gas used is paid).
+        let gas: bigint | undefined;
+        let maxFeePerGas: bigint | undefined;
+        let maxPriorityFeePerGas: bigint | undefined;
+
+        const gasFloorFor = (fn: string): bigint => {
+          switch (fn) {
+            case 'rollDice':
+              return 600_000n;
+            case 'movePiece':
+              return 800_000n;
+            case 'joinGame':
+              return 400_000n;
+            case 'matchGame':
+              return 500_000n;
+            case 'resign':
+            case 'cancelGame':
+              return 350_000n;
+            case 'withdraw':
+              return 200_000n;
+            default:
+              return 300_000n;
+          }
+        };
+
+        try {
+          // Fee bump to help Sepolia confirmation times.
+          const fees = await publicClient.estimateFeesPerGas({ chainId: TARGET_CHAIN_ID });
+          const floorPriority = parseGwei('0.05');
+          const priority = fees.maxPriorityFeePerGas
+            ? (fees.maxPriorityFeePerGas > floorPriority ? fees.maxPriorityFeePerGas : floorPriority)
+            : floorPriority;
+
+          maxPriorityFeePerGas = priority;
+          if (fees.maxFeePerGas) {
+            // Small bump on top of suggested max fee.
+            maxFeePerGas = fees.maxFeePerGas + parseGwei('0.25');
+          }
+        } catch (error) {
+          console.warn('Fee estimation failed', error);
+        }
+
+        try {
+          if (effectiveAddress) {
+            const estimate = await publicClient.estimateContractGas({
+              address: LUDO_CONTRACT_ADDRESS,
+              abi: ludoAbi,
+              functionName: params.functionName,
+              args: params.args,
+              account: effectiveAddress,
+              value: params.value,
+              chainId: TARGET_CHAIN_ID,
+            });
+
+            // 2x buffer + constant.
+            gas = estimate * 2n + 80_000n;
+          }
+        } catch (error) {
+          console.warn('Gas estimation failed', error);
+        }
+
+        const gasFloor = gasFloorFor(params.functionName);
+        if (!gas || gas < gasFloor) gas = gasFloor;
+
         const hash = await writeContractAsync({
           address: LUDO_CONTRACT_ADDRESS,
           abi: ludoAbi,
           functionName: params.functionName,
           args: params.args,
           value: params.value,
+          gas,
+          maxFeePerGas,
+          maxPriorityFeePerGas,
           chainId: TARGET_CHAIN_ID,
         });
 
@@ -841,9 +1138,76 @@ export const useGameLogic = (): UseGameLogicReturn => {
 
         const receipt = await publicClient.waitForTransactionReceipt({ hash, chainId: TARGET_CHAIN_ID });
 
-        toast({ title: 'Success', description: successMessage });
+        const events = decodeReceiptEvents(receipt as unknown as { logs?: Array<{ data: `0x${string}`; topics: `0x${string}`[] }> });
+        const findEvent = (name: string) => events.find((evt) => evt.eventName === name);
+
+        // Build a more accurate success message based on the events emitted.
+        let toastTitle = 'Success';
+        let toastDescription = successMessage;
+        let toastVariant: 'destructive' | undefined;
+
+        const droppedEvt = findEvent('PlayerDropped');
+        const deadlineEvt = findEvent('DeadlineMissed');
+
+        if (deadlineEvt) {
+          const misses = Number((deadlineEvt.args?.misses as bigint | number | undefined) ?? 0);
+          const dropped = Boolean(deadlineEvt.args?.dropped);
+          toastTitle = dropped ? 'Player dropped' : 'Turn expired';
+          toastDescription = dropped
+            ? `A player was dropped after missing turns (${misses}/3).`
+            : `Deadline missed (${misses}/3). Turn advanced.`;
+          toastVariant = dropped ? 'destructive' : undefined;
+        }
+
+        if (action === 'roll') {
+          const diceEvt = findEvent('DiceRolled');
+          const forfeitedEvt = findEvent('TurnForfeited');
+          const passedEvt = findEvent('TurnPassed');
+
+          if (forfeitedEvt) {
+            toastTitle = 'Turn forfeited';
+            toastDescription = 'Triple six — your turn was forfeited.';
+          } else if (diceEvt) {
+            const value = Number((diceEvt.args?.value as bigint | number | undefined) ?? 0);
+            const autoPassed = Boolean(passedEvt) && !Boolean(findEvent('PieceMoved'));
+            toastTitle = 'Dice rolled';
+            toastDescription = autoPassed
+              ? `You rolled a ${value}. No legal moves — turn auto-passed.`
+              : `You rolled a ${value}.`;
+          }
+        }
+
+        if (action === 'move') {
+          const moveEvt = findEvent('PieceMoved');
+          if (moveEvt) {
+            const captured = Boolean(moveEvt.args?.captured);
+            const finished = Boolean(moveEvt.args?.finished);
+            const extraTurn = Boolean(moveEvt.args?.extraTurn);
+            toastTitle = 'Move confirmed';
+            toastDescription = captured
+              ? 'Capture!'
+              : finished
+                ? 'Piece finished!'
+                : extraTurn
+                  ? 'Extra turn!'
+                  : successMessage;
+          }
+        }
+
+        // If *you* got dropped, say it clearly.
+        if (droppedEvt && effectiveAddress) {
+          const droppedPlayer = droppedEvt.args?.player as Address | undefined;
+          if (droppedPlayer && droppedPlayer.toLowerCase() === effectiveAddress.toLowerCase()) {
+            toastTitle = 'You were dropped';
+            toastDescription = 'You missed too many turn deadlines, so you were removed from this game.';
+            toastVariant = 'destructive';
+          }
+        }
+
+        toast({ title: toastTitle, description: toastDescription, variant: toastVariant });
 
         const refreshJobs: Promise<void>[] = [];
+        refreshJobs.push(refreshWithdrawable());
         if (refreshLobbies) {
           refreshJobs.push(reloadLobbies());
         }
@@ -855,23 +1219,40 @@ export const useGameLogic = (): UseGameLogicReturn => {
         }
       } catch (error) {
         const message = parseError(error);
+        const friendly = toFriendlyErrorToast(message);
+
         toast({
-          title: 'Transaction failed',
-          description: message,
-          variant: 'destructive',
+          title: friendly?.title ?? 'Transaction failed',
+          description: friendly?.description ?? message,
+          variant: friendly?.variant ?? 'destructive',
         });
+
         throw error;
       } finally {
         setPendingAction(null);
       }
     },
-    [isWrongNetwork, publicClient, refetchGameState, reloadLobbies, toast, writeContractAsync],
+    [effectiveAddress, isWrongNetwork, publicClient, refetchGameState, refreshWithdrawable, reloadLobbies, toast, writeContractAsync],
   );
+
+  useEffect(() => {
+    refreshWithdrawable();
+  }, [refreshWithdrawable]);
 
   const joinGame = useCallback(
     async (gameId: bigint, betAmountOverride?: bigint) => {
       if (!effectiveAddress) {
         toast({ title: 'Connect wallet', description: 'Sign in to join the lobby.' });
+        return;
+      }
+
+      if (storedGameRef && storedGameRef.owner === effectiveAddress.toLowerCase() && storedGameRef.id !== gameId) {
+        toast({
+          title: 'Already in a game',
+          description: `You can only be in one game at a time. Resume Game #${storedGameRef.id.toString()} first.`,
+          variant: 'destructive',
+        });
+        setSelectedGameId(storedGameRef.id);
         return;
       }
 
@@ -920,13 +1301,23 @@ export const useGameLogic = (): UseGameLogicReturn => {
       setStoredGameRef(ref);
       persistLastGameRef(ref);
     },
-    [availableGames, effectiveAddress, persistLastGameRef, scheduleRefresh, sendTransaction, toast],
+    [availableGames, effectiveAddress, persistLastGameRef, scheduleRefresh, sendTransaction, storedGameRef, toast],
   );
 
   const matchGame = useCallback(
     async (maxPlayers: number, turnDuration: number, betAmountEth: string) => {
       if (!effectiveAddress) {
         toast({ title: 'Connect wallet', description: 'Sign in to find a match.' });
+        return;
+      }
+
+      if (storedGameRef && storedGameRef.owner === effectiveAddress.toLowerCase()) {
+        toast({
+          title: 'Already in a game',
+          description: `You can only be in one game at a time. Resume Game #${storedGameRef.id.toString()} first.`,
+          variant: 'destructive',
+        });
+        setSelectedGameId(storedGameRef.id);
         return;
       }
 
@@ -949,7 +1340,11 @@ export const useGameLogic = (): UseGameLogicReturn => {
       }
 
       if (stake <= 0n) {
-        toast({ title: 'Invalid wager', description: 'Bet amount must be greater than zero.', variant: 'destructive' });
+        toast({
+          title: 'Invalid wager',
+          description: 'Bet amount must be greater than zero.',
+          variant: 'destructive',
+        });
         return;
       }
 
@@ -960,7 +1355,7 @@ export const useGameLogic = (): UseGameLogicReturn => {
         { refreshLobbies: true },
       );
     },
-    [effectiveAddress, isWrongNetwork, sendTransaction, toast],
+    [effectiveAddress, isWrongNetwork, sendTransaction, storedGameRef, toast],
   );
 
   const rollDice = useCallback(async () => {
@@ -981,10 +1376,7 @@ export const useGameLogic = (): UseGameLogicReturn => {
     [selectedGameId, sendTransaction],
   );
 
-  const forcePass = useCallback(async () => {
-    if (selectedGameId === null) return;
-    await sendTransaction('forcePass', { functionName: 'forcePass', args: [selectedGameId] }, 'Turn forced to next player.');
-  }, [selectedGameId, sendTransaction]);
+  // forcePass UI removed (deadline misses are handled via rollDice() after the deadline).
 
   const resign = useCallback(async () => {
     if (selectedGameId === null) return;
@@ -998,74 +1390,87 @@ export const useGameLogic = (): UseGameLogicReturn => {
     clearStoredGameRef();
   }, [clearStoredGameRef, selectedGameId, sendTransaction]);
 
+  const cancelGame = useCallback(async () => {
+    if (selectedGameId === null) return;
+    await sendTransaction(
+      'cancel',
+      { functionName: 'cancelGame', args: [selectedGameId] },
+      'Lobby cancelled. Funds are available to withdraw.',
+      { refreshLobbies: true },
+    );
+    setSelectedGameId(null);
+    clearStoredGameRef();
+  }, [clearStoredGameRef, selectedGameId, sendTransaction]);
+
+  const withdraw = useCallback(async () => {
+    await sendTransaction(
+      'withdraw',
+      { functionName: 'withdraw', args: [] },
+      'Funds withdrawn to your wallet.',
+      { refreshGame: false, refreshLobbies: false },
+    );
+  }, [sendTransaction]);
+
   const isSelectedGameActive = selectedGameId !== null && Boolean(effectiveAddress);
 
-  useWatchContractEvent({
-    address: LUDO_CONTRACT_ADDRESS,
-    abi: ludoAbi,
-    chainId: TARGET_CHAIN_ID,
-    eventName: 'LobbyUpdated',
-    enabled: Boolean(publicClient),
-    onLogs: (logs) => {
-      scheduleLobbyReload();
-      logs.forEach((log) => {
-        const gameId = BigInt(log.args.gameId ?? 0);
-        if (selectedGameId !== null && selectedGameId === gameId) {
-          scheduleRefresh(gameId);
-        }
-      });
-    },
-  });
-
+  // NOTE: We intentionally avoid watchContractEvent here.
+  // Many public Sepolia RPC endpoints don't support eth_newFilter and will break the UI.
+  // Instead, use lightweight polling.
   useEffect(() => {
-    if (!publicClient || selectedGameId === null || !isSelectedGameActive) {
-      return;
-    }
+    if (!publicClient || !effectiveAddress || isWrongNetwork) return;
+    if (selectedGameId !== null) return;
 
-    const gameScopedEvents: Array<{ name: 'PlayerWon' | 'PlayerDropped' | 'PlayerResigned' | 'DeadlineMissed' | 'DiceRolled' | 'PieceMoved' | 'TurnPassed' | 'TurnForfeited'; trackWinner?: boolean }> = [
-      { name: 'PlayerWon', trackWinner: true },
-      { name: 'PlayerDropped' },
-      { name: 'PlayerResigned' },
-      { name: 'DeadlineMissed' },
-      { name: 'DiceRolled' },
-      { name: 'PieceMoved' },
-      { name: 'TurnPassed' },
-      { name: 'TurnForfeited' },
-    ];
-
-    const unwatchers = gameScopedEvents.map(({ name, trackWinner }) => {
-      try {
-        return publicClient.watchContractEvent({
-          address: LUDO_CONTRACT_ADDRESS,
-          abi: ludoAbi,
-          eventName: name,
-          args: { gameId: selectedGameId },
-          onLogs: (logs) => {
-            logs.forEach((log) => {
-              const args = log.args as { gameId: bigint; player?: Address };
-              const gameId = BigInt(args.gameId);
-              if (trackWinner && args.player) {
-                const winner = getAddress(args.player);
-                winnerByGameRef.current.set(gameId.toString(), { winner, timestamp: Date.now() });
-              }
-              scheduleRefresh(gameId);
-            });
-          },
-        });
-      } catch (error) {
-        console.error('Failed to watch event', name, error);
-        return undefined;
-      }
-    });
+    // Poll lobbies periodically (only while browsing the lobby list).
+    const lobbyInterval = window.setInterval(() => {
+      reloadLobbies().catch(() => {});
+    }, 12_000);
 
     return () => {
-      unwatchers.forEach((unwatch) => {
-        if (typeof unwatch === 'function') {
-          unwatch();
-        }
-      });
+      window.clearInterval(lobbyInterval);
     };
-  }, [isSelectedGameActive, publicClient, scheduleRefresh, selectedGameId]);
+  }, [effectiveAddress, isWrongNetwork, publicClient, reloadLobbies, selectedGameId]);
+
+  useEffect(() => {
+    if (!publicClient || selectedGameId === null || !isSelectedGameActive) return;
+
+    // Avoid piling up reads while a wallet tx is in-flight (roll/move/etc.).
+    if (pendingAction !== null) return;
+
+    const status = gameState?.gameStatus;
+    const me = effectiveAddress?.toLowerCase();
+    const isMyTurn =
+      Boolean(me) &&
+      status === 'playing' &&
+      Boolean(gameState?.players?.[gameState.currentPlayerIndex]) &&
+      gameState.players[gameState.currentPlayerIndex].address.toLowerCase() === me;
+
+    // Poll selected game (faster while it's your turn).
+    const intervalMs = status === 'playing' ? (isMyTurn ? 2_500 : 4_500) : 6_000;
+
+    const gameInterval = window.setInterval(() => {
+      refreshGameSnapshot(selectedGameId).catch(() => {});
+
+      // Pending withdrawals rarely change; poll it lightly.
+      const now = Date.now();
+      if (now - lastWithdrawablePollAtRef.current > 15_000 || status === 'finished') {
+        lastWithdrawablePollAtRef.current = now;
+        refreshWithdrawable().catch(() => {});
+      }
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(gameInterval);
+    };
+  }, [
+    effectiveAddress,
+    gameState,
+    isSelectedGameActive,
+    pendingAction,
+    publicClient,
+    refreshGameSnapshot,
+    refreshWithdrawable,
+    selectedGameId,
+  ]);
 
   const isPlayerSeated = useMemo(() => {
     if (!gameState || !effectiveAddress) return false;
@@ -1078,6 +1483,28 @@ export const useGameLogic = (): UseGameLogicReturn => {
     const current = gameState.players[gameState.currentPlayerIndex];
     return current ? current.address.toLowerCase() === effectiveAddress.toLowerCase() : false;
   }, [effectiveAddress, gameState]);
+
+  useEffect(() => {
+    if (!gameState || !effectiveAddress) return;
+    if (gameState.gameStatus !== 'finished') return;
+    if (!gameState.winner) return;
+
+    const winner = gameState.winner.address.toLowerCase();
+    const me = effectiveAddress.toLowerCase();
+
+    if (winner !== me) return;
+
+    const key = gameState.gameId.toString();
+    if (winnerToastShownRef.current.has(key)) return;
+
+    winnerToastShownRef.current.add(key);
+    toast({
+      title: 'You won!',
+      description: 'Your winnings are ready. Click Withdraw to claim your prize.',
+    });
+
+    refreshWithdrawable();
+  }, [effectiveAddress, gameState, refreshWithdrawable, toast]);
 
   const resumeLastGame = useCallback(() => {
     if (!storedGameRef) {
@@ -1102,6 +1529,10 @@ export const useGameLogic = (): UseGameLogicReturn => {
     setSelectedGameId(storedGameRef.id);
   }, [effectiveAddress, storedGameRef, toast]);
 
+  const clearResumableGame = useCallback(() => {
+    clearStoredGameRef();
+  }, [clearStoredGameRef]);
+
   return {
     account: effectiveAddress,
     availableGames,
@@ -1111,6 +1542,7 @@ export const useGameLogic = (): UseGameLogicReturn => {
     selectGame: setSelectedGameId,
     lastKnownGameId,
     resumeLastGame,
+    clearResumableGame,
     gameState,
     isGameLoading: isHydratingGame,
     turnTimer,
@@ -1123,8 +1555,10 @@ export const useGameLogic = (): UseGameLogicReturn => {
     matchGame,
     rollDice,
     movePiece,
-    forcePass,
     resign,
+    cancelGame,
+    withdraw,
+    withdrawableBalance,
     refetchGameState,
   };
 };
